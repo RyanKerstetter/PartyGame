@@ -1,0 +1,969 @@
+body {
+  max-width: 52rem;
+  margin: 2rem auto;
+  padding: 0 1rem;
+  font-family: Arial, sans-serif;
+  color: #202820;
+  background: #ffffff;
+}
+
+input {
+  max-width: 12rem;
+}
+
+/* The look is flat: square corners, solid colours, no shadows or gradients. The party screen is dark and shares this
+   palette, so a colour is changed in one place. */
+:root {
+  --ui-bg: #101827;
+  --ui-bg-raised: #1c2a40;
+  --ui-bg-hover: #26395a;
+  --ui-bg-row: #18263a;
+  --ui-line: #3a4d68;
+  --ui-line-soft: #24344c;
+  --ui-text: #e8f4ff;
+  --ui-muted: #8ea4bd;
+  --ui-accent: #79dfb1;
+  --ui-danger: #ff9d9d;
+}
+
+button,
+input,
+select,
+textarea {
+  border-radius: 0;
+}
+
+button {
+  color: #202820;
+  background: #e9ede9;
+  border: 1px solid #7c887c;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #dbe1db;
+}
+
+button:disabled {
+  color: #8a948a;
+  cursor: default;
+}
+
+input,
+select,
+textarea {
+  color: inherit;
+  background: #fff;
+  border: 1px solid #7c887c;
+}
+
+button:focus-visible {
+  outline: 2px solid #202820;
+  outline-offset: 2px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid #202820;
+  outline-offset: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#lobby-message.is-error,
+#message.is-error {
+  color: #a02828;
+}
+
+/* ------------------------------------------------------------------------------------------------ the lobby */
+
+body:has(#lobby-panel:not([hidden])) {
+  box-sizing: border-box;
+  max-width: none;
+  height: 100vh;
+  margin: 0;
+  padding: 1rem 1.5rem;
+}
+
+body:has(#lobby-panel:not([hidden])) > main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+body:has(#lobby-panel:not([hidden])) > main > h1 {
+  margin: 0 0 0.75rem;
+  font-size: 1.4rem;
+}
+
+#lobby-panel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-height: 0;
+}
+
+.lobby-header,
+.lobby-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.lobby-header button,
+.lobby-actions button {
+  white-space: nowrap;
+}
+
+.lobby-code {
+  margin: 0;
+}
+
+.lobby-code strong {
+  margin: 0 0.25rem;
+  font-size: 1.25rem;
+  letter-spacing: 0.1em;
+}
+
+#copy-button.is-error {
+  color: #fff;
+  background: #c0392b;
+  border: 1px solid #8e2a20;
+  font-weight: 700;
+}
+
+.copy-status.is-error {
+  color: #a02828;
+  font-weight: 700;
+}
+
+.lobby-grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(16rem, 1fr) minmax(18rem, 1.2fr) minmax(16rem, 1.2fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1rem;
+  min-height: 0;
+}
+
+.lobby-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 1rem;
+  overflow-y: auto;
+  background: #f8faf8;
+  border: 1px solid #cfd6cf;
+}
+
+.lobby-card h2,
+.lobby-group h3 {
+  margin: 0;
+}
+
+.lobby-card h2 {
+  font-size: 1.05rem;
+}
+
+.lobby-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid #e3e8e3;
+}
+
+.lobby-group h3 {
+  font-size: 0.9rem;
+}
+
+.lobby-note {
+  margin: -0.5rem 0 0;
+  color: #666;
+  font-size: 0.8rem;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.field-row > span,
+.field-row > label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.field-row input {
+  box-sizing: border-box;
+  min-width: 0;
+  flex: 1;
+}
+
+#player-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.player-row,
+.player-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.player-row {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid #e3e8e3;
+}
+
+.player-row > span:nth-child(3) {
+  font-weight: 600;
+}
+
+.player-icon {
+  width: 1rem;
+  flex: 0 0 1rem;
+  color: #777;
+  text-align: center;
+}
+
+.leader-icon {
+  color: #a66b00;
+}
+
+.team-swatch {
+  flex: 0 0 0.8rem;
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 1px solid #55605a;
+}
+
+.team-name {
+  color: #666;
+  font-size: 0.75rem;
+}
+
+.player-actions {
+  margin-left: auto;
+}
+
+.player-actions button {
+  padding: 0.15rem 0.4rem;
+  font-size: 0.75rem;
+}
+
+.color-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.color-picker button {
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  border: 2px solid #55605a;
+}
+
+.color-picker button[aria-pressed='true'] {
+  outline: 2px solid #202820;
+  outline-offset: 2px;
+}
+
+.color-picker button:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
+
+.minigame-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.minigame-list p {
+  margin: 0.2rem 0 0;
+  color: #444;
+  font-size: 0.85rem;
+}
+
+.minigame-meta {
+  color: #666;
+  font-size: 0.8rem;
+}
+
+.standings {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.standings li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.standing-place {
+  width: 2.2rem;
+  font-weight: 700;
+}
+
+.standing-name {
+  font-weight: 600;
+}
+
+.standing-detail {
+  margin-left: auto;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-panel h2 {
+  flex: none;
+}
+
+#chat-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #d5dad5;
+}
+
+#chat-messages li {
+  padding: 0.15rem 0;
+  font-size: 0.85rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.chat-input-row {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.chat-input-row input {
+  box-sizing: border-box;
+  max-width: none;
+  min-width: 0;
+  flex: 1;
+}
+
+.lobby-footer {
+  min-height: 2.4rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid #cfd6cf;
+}
+
+.lobby-status p {
+  margin: 0;
+}
+
+.lobby-actions {
+  display: flex;
+  flex: none;
+  gap: 0.5rem;
+}
+
+#start-button {
+  padding: 0.45rem 1.4rem;
+  font-weight: 600;
+}
+
+@media (max-width: 56rem) {
+  body:has(#lobby-panel:not([hidden])) {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  body:has(#lobby-panel:not([hidden])) > main {
+    height: auto;
+  }
+
+  .lobby-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+  }
+
+  .lobby-card {
+    overflow-y: visible;
+  }
+
+  #chat-messages {
+    flex: none;
+    height: 14rem;
+  }
+
+  .lobby-footer {
+    flex-wrap: wrap;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------ the party */
+
+/* Once the party is on the page is only the party screen: no margins or headings. */
+body:has(#party-panel:not([hidden])) {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body:has(#party-panel:not([hidden])) > main > h1 {
+  display: none;
+}
+
+#party-panel:not([hidden]) {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--ui-text);
+  background: var(--ui-bg);
+}
+
+#party-panel :focus-visible {
+  outline-color: var(--ui-accent);
+}
+
+#party-panel button {
+  padding: 0.35rem 0.8rem;
+  color: var(--ui-text);
+  background: var(--ui-bg-raised);
+  border: 1px solid var(--ui-line);
+}
+
+#party-panel button:hover:not(:disabled) {
+  background: var(--ui-bg-hover);
+}
+
+#party-panel button:disabled {
+  color: var(--ui-muted);
+  opacity: 0.6;
+}
+
+.party-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem 1.2rem;
+  padding: 0.55rem 1rem;
+  background: var(--ui-bg-row);
+  border-bottom: 1px solid var(--ui-line-soft);
+}
+
+.party-title {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.party-title span {
+  margin-left: 0.4rem;
+  color: var(--ui-muted);
+  font-size: 0.85rem;
+}
+
+.party-players {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.party-players li {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.party-players li.is-me {
+  font-weight: 700;
+}
+
+.party-players li.is-out {
+  opacity: 0.45;
+}
+
+.party-players .leader-icon {
+  color: #f5c518;
+}
+
+.ready-mark {
+  color: var(--ui-accent);
+}
+
+.party-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.party-ping {
+  color: var(--ui-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-notice {
+  flex: none;
+  margin: 0;
+  padding: 0.45rem 1rem;
+  background: #2a2a12;
+  border-bottom: 1px solid #5a5520;
+  font-size: 0.9rem;
+}
+
+.party-hint {
+  color: var(--ui-muted);
+}
+
+/* The stage takes the room left by the bar, and the results stand beside it. */
+.party-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.party-picker,
+.party-loading {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.5rem;
+}
+
+.party-picker[hidden],
+.party-loading[hidden],
+.minigame-stage[hidden],
+.party-results[hidden] {
+  display: none;
+}
+
+.party-picker h2,
+.party-loading h2 {
+  margin: 0 0 0.4rem;
+}
+
+.minigame-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.8rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#party-panel .minigame-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  width: 100%;
+  height: 100%;
+  padding: 1rem;
+  text-align: left;
+}
+
+.minigame-card strong {
+  font-size: 1.1rem;
+}
+
+.minigame-summary {
+  color: var(--ui-text);
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+#party-panel .minigame-meta {
+  color: var(--ui-muted);
+}
+
+.party-loading {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+}
+
+.party-loading p {
+  max-width: 34rem;
+  margin: 0.3rem 0;
+}
+
+.party-controls {
+  color: var(--ui-accent);
+}
+
+.minigame-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.party-results {
+  box-sizing: border-box;
+  flex: 0 0 20rem;
+  overflow-y: auto;
+  padding: 1rem;
+  background: var(--ui-bg-row);
+  border-left: 1px solid var(--ui-line-soft);
+}
+
+/* Someone who sat the minigame out has nothing on the stage, so the results have the room. */
+.minigame-stage[hidden] + .party-results {
+  flex: 1;
+  border-left: 0;
+}
+
+.party-results h2 {
+  margin: 0 0 0.8rem;
+  font-size: 1.1rem;
+}
+
+.party-results .standings li {
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--ui-line-soft);
+}
+
+.party-results .standings li.is-winner {
+  color: #f5c518;
+}
+
+.party-results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.party-results-actions[hidden],
+.party-hint[hidden] {
+  display: none;
+}
+
+.party-status {
+  position: absolute;
+  z-index: 3;
+  bottom: 1rem;
+  left: 50%;
+  margin: 0;
+  padding: 0.4rem 0.8rem;
+  transform: translateX(-50%);
+  background: var(--ui-bg-raised);
+  border: 1px solid var(--ui-line);
+  font-size: 0.9rem;
+}
+
+.party-status.is-error {
+  color: var(--ui-danger);
+}
+
+@media (max-width: 48rem) {
+  .party-bar {
+    flex-wrap: wrap;
+  }
+
+  .party-body {
+    flex-direction: column;
+  }
+
+  .party-results {
+    flex: none;
+    max-height: 45%;
+    border-top: 1px solid var(--ui-line-soft);
+    border-left: 0;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------ minigames */
+
+/* A minigame's own box, filling the stage. */
+.mg-root {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mg-players {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 1rem;
+  margin: 0;
+  padding: 0.6rem;
+  list-style: none;
+  font-size: 0.9rem;
+}
+
+.mg-players li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mg-players li.is-me {
+  font-weight: 700;
+}
+
+.mg-swatch {
+  width: 0.8rem;
+  height: 0.8rem;
+  flex: none;
+  border: 1px solid rgb(255 255 255 / 40%);
+}
+
+.mg-mark {
+  min-width: 1rem;
+  color: var(--ui-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.mg-banner {
+  flex: none;
+  margin: 0;
+  padding: 0.3rem;
+  font-size: 1.4rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* A board fills what is left and the canvas is centred in it at the largest size that fits (see createBoard). */
+.mg-board-box {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.mg-board {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  transform: translate(-50%, -50%);
+}
+
+/* Split Second */
+.xt {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.xt-main {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 0.6rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+}
+
+.xt-target {
+  margin: 0;
+  font-size: 1.3rem;
+}
+
+.xt-target strong {
+  font-size: 2.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.xt-big {
+  min-height: 3.5rem;
+  margin: 0;
+  font-size: 2.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.xt-big.is-go {
+  color: var(--ui-accent);
+}
+
+#party-panel .xt-button {
+  width: 11rem;
+  height: 11rem;
+  border: 6px solid var(--player, var(--ui-accent));
+  border-radius: 50%;
+  background: var(--ui-bg-raised);
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  touch-action: manipulation;
+}
+
+#party-panel .xt-button:not(:disabled):active {
+  background: var(--player, var(--ui-accent));
+}
+
+.xt-hint {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 0.85rem;
+}
+
+.xt-reveal {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 0 1rem 1.5rem;
+}
+
+.xt-reveal-title {
+  margin: 0 0 0.6rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.xt-rows {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xt-rows li {
+  display: grid;
+  grid-template-columns: 2.2rem 7rem 1fr 9rem;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.xt-rows li.is-me {
+  font-weight: 700;
+}
+
+.xt-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xt-detail {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.xt-track {
+  position: relative;
+  height: 0.9rem;
+  background: var(--ui-bg-row);
+  border: 1px solid var(--ui-line-soft);
+}
+
+.xt-target-mark {
+  position: absolute;
+  top: -0.3rem;
+  bottom: -0.3rem;
+  width: 2px;
+  background: var(--ui-text);
+  transform: translateX(-1px);
+}
+
+.xt-dot {
+  position: absolute;
+  top: 50%;
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* Perfect Circle */
+.cd,
+.cr,
+.cb {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cd-area,
+.cr-area,
+.cb-area {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0 1rem 1rem;
+}
+
+.cd-board {
+  cursor: crosshair;
+  touch-action: none;
+  border: 1px solid var(--ui-line);
+}
+
+.cd-scores {
+  display: grid;
+  flex: none;
+  gap: 0.3rem;
+  max-height: 30%;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 1rem 1rem;
+  list-style: none;
+}
+
+.cd-scores li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.6rem;
+}
+
+.cd-scores li.is-me {
+  font-weight: 700;
+}
+
+.cd-place {
+  width: 2.2rem;
+}
+
+.cd-breakdown {
+  color: var(--ui-muted);
+  font-size: 0.85rem;
+  font-weight: 400;
+}

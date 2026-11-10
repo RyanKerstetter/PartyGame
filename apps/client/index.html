@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Party</title>
+  </head>
+  <body>
+    <main>
+      <h1>Party</h1>
+
+      <section id="entry-panel" aria-label="Create or join a lobby">
+        <p>
+          <label for="username">Username</label>
+          <input id="username" type="text" maxlength="24" value="Player" autocomplete="nickname" />
+        </p>
+        <p><button id="create-button" type="button">Create lobby</button></p>
+        <form id="join-form">
+          <label for="lobby-code">Lobby code</label>
+          <input id="lobby-code" type="text" maxlength="6" autocomplete="off" />
+          <button type="submit">Join</button>
+        </form>
+        <p id="message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section id="lobby-panel" aria-label="Lobby" hidden>
+        <header class="lobby-header">
+          <p class="lobby-code">Lobby code <strong id="active-code"></strong> <button id="copy-button" type="button">Copy</button> <span id="copy-status" class="copy-status" role="status" aria-live="polite"></span></p>
+          <button id="leave-button" type="button">Leave lobby</button>
+        </header>
+
+        <div class="lobby-grid">
+          <section class="lobby-card" aria-label="Players">
+            <h2>Players (<span id="player-count">0</span>)</h2>
+            <ul id="player-list"></ul>
+
+            <div class="lobby-group">
+              <h3>You</h3>
+              <form id="rename-form" class="field-row">
+                <label for="lobby-username">Name</label>
+                <input id="lobby-username" type="text" maxlength="24" autocomplete="nickname" />
+                <button type="submit">Save</button>
+              </form>
+              <div class="field-row">
+                <span id="color-label">Colour</span>
+                <div id="color-picker" class="color-picker" role="group" aria-labelledby="color-label"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="lobby-card" aria-label="Minigames">
+            <h2>Minigames</h2>
+            <p class="lobby-note">Once the party starts, the leader picks which one everyone plays.</p>
+            <ul id="minigame-list" class="minigame-list"></ul>
+            <div id="last-results" class="lobby-group" hidden>
+              <h3 id="last-results-title">Last minigame</h3>
+              <ol id="last-results-list" class="standings"></ol>
+            </div>
+          </section>
+
+          <section class="lobby-card chat-panel" aria-label="Lobby chat">
+            <h2>Chat</h2>
+            <ul id="chat-messages" aria-live="polite"></ul>
+            <form id="chat-form">
+              <label for="chat-input" class="visually-hidden">Message</label>
+              <div class="chat-input-row">
+                <input id="chat-input" type="text" maxlength="500" autocomplete="off" placeholder="Message the lobby" />
+                <button type="submit">Send</button>
+              </div>
+            </form>
+          </section>
+        </div>
+
+        <footer class="lobby-footer">
+          <div class="lobby-status">
+            <p id="lobby-message" role="status" aria-live="polite"></p>
+          </div>
+          <div class="lobby-actions">
+            <button id="start-button" type="button">Start party</button>
+          </div>
+        </footer>
+      </section>
+
+      <section id="party-panel" aria-label="Party" hidden>
+        <header class="party-bar">
+          <p class="party-title"><strong id="party-heading">Party</strong> <span id="party-phase"></span></p>
+          <ul id="party-players" class="party-players" aria-label="Players"></ul>
+          <div class="party-actions">
+            <span id="party-ping" class="party-ping" title="Round trip to the game server"></span>
+            <button id="party-sound-button" type="button" aria-pressed="false">Sound on</button>
+            <button id="party-stop-button" type="button" hidden>Stop minigame</button>
+            <button id="party-end-button" type="button" hidden>Back to lobby</button>
+            <button id="party-leave-button" type="button">Leave</button>
+          </div>
+        </header>
+        <p id="party-notice" class="party-notice" role="status" aria-live="polite" hidden></p>
+
+        <div class="party-body">
+          <section id="party-picker" class="party-picker" aria-label="Choose a minigame" hidden>
+            <h2>Choose a minigame</h2>
+            <p id="party-picker-hint" class="party-hint"></p>
+            <ul id="minigame-grid" class="minigame-grid"></ul>
+          </section>
+
+          <section id="party-loading" class="party-loading" aria-live="polite" hidden>
+            <h2 id="party-loading-title"></h2>
+            <p id="party-loading-summary"></p>
+            <p id="party-loading-controls" class="party-controls"></p>
+            <p id="party-loading-progress" class="party-hint"></p>
+          </section>
+
+          <section id="party-spectating" class="party-loading" aria-live="polite" hidden>
+            <h2 id="party-spectating-title"></h2>
+            <p>This one is already under way. You will play from the next minigame on.</p>
+          </section>
+
+          <div id="minigame-stage" class="minigame-stage" hidden></div>
+
+          <aside id="party-results" class="party-results" aria-label="Results" hidden>
+            <h2 id="party-results-title">Results</h2>
+            <ol id="party-standings" class="standings"></ol>
+            <div id="party-results-actions" class="party-results-actions">
+              <button id="results-again-button" type="button">Play again</button>
+              <button id="results-pick-button" type="button">Choose another</button>
+            </div>
+            <p id="party-results-wait" class="party-hint"></p>
+          </aside>
+        </div>
+
+        <p id="party-status" class="party-status" role="status" aria-live="polite" hidden></p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
