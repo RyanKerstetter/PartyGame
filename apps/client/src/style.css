@@ -911,6 +911,146 @@ body:has(#party-panel:not([hidden])) > main > h1 {
   transform: translate(-50%, -50%);
 }
 
+/* Slingshot, and the bracket any one-against-one minigame can show */
+.ss {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ss-area {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0 1rem 1rem;
+}
+
+.ss-board {
+  cursor: grab;
+  touch-action: none;
+}
+
+.ss-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0 1rem 0.5rem;
+}
+
+.ss-tabs[hidden],
+.ss-overlay[hidden] {
+  display: none;
+}
+
+.ss-tabs button.is-active {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+.ss-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 1.5rem;
+  background: rgb(16 24 39 / 96%);
+}
+
+.ss-overlay-title {
+  margin: 0 0 0.3rem;
+  font-size: 1.5rem;
+  text-align: center;
+}
+
+.ss-overlay-note {
+  margin: 0 0 1.2rem;
+  color: var(--ui-muted);
+  text-align: center;
+}
+
+.bracket {
+  display: flex;
+  justify-content: center;
+  gap: 1.2rem;
+  overflow-x: auto;
+}
+
+.bracket-round {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 9rem;
+}
+
+.bracket-round h4 {
+  margin: 0 0 0.5rem;
+  color: var(--ui-muted);
+  font-size: 0.85rem;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.bracket-round.is-current h4 {
+  color: var(--ui-accent);
+}
+
+.bracket-round ol {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bracket-slot {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.45rem 0.6rem;
+  background: var(--ui-bg-raised);
+  border: 1px solid var(--ui-line);
+}
+
+.bracket-slot.is-bye small {
+  color: var(--ui-muted);
+}
+
+.bracket-slot.is-champion {
+  border-color: var(--ui-accent);
+}
+
+.bracket-player {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bracket-player.is-me {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.bracket-player.is-winner,
+.bracket-slot.is-champion .bracket-player {
+  color: var(--ui-accent);
+  font-weight: 700;
+}
+
+.bracket-player.is-out {
+  opacity: 0.5;
+}
+
+.bracket-player.is-unknown {
+  justify-content: center;
+  color: var(--ui-muted);
+}
+
 /* Perfect Circle */
 .cd,
 .cr,

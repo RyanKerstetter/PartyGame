@@ -7,6 +7,7 @@ const loaders: Readonly<Record<string, () => Promise<{ default: AnyClientMinigam
   'circle-draw': () => import('./circle-draw.ts'),
   'coin-rush': () => import('./coin-rush.ts'),
   crumble: () => import('./crumble.ts'),
+  slingshot: () => import('./slingshot.ts'),
 }
 
 export const clientMinigameIds: readonly string[] = Object.keys(loaders)

@@ -47,6 +47,7 @@ packages/shared/src/
   protocol.ts            the party's wire format (session events, envelopes) and timeouts
   link.ts                MinigameLink: sends a message by its delivery, receives each message once
   lobby.ts               what the lobby API returns (PublicLobby), player colours
+  bracket.ts             a knockout tournament (pairings, byes, standings) for any one-against-one minigame
   reliable-messages.ts   ReliableMessenger (from the MOBA), used for 'acked' delivery
   lag-simulator.ts       ?lag= support (from the MOBA)
   minigames/
@@ -55,6 +56,7 @@ packages/shared/src/
     circle-draw.ts       Perfect Circle: protocol and scoring (circle fit, roundness/size/coverage)
     coin-rush.ts         Coin Rush (real-time example): protocol and movement
     crumble.ts           Crumble (real-time): protocol, the tile floor, spawning and ranking
+    slingshot.ts         Slingshot (real-time tournament): protocol, the table's physics, the bands
 
 apps/server/src/
   index.ts               HTTP lobby API and Geckos connections
@@ -69,6 +71,7 @@ apps/client/src/
   party/connection.ts    the party's Geckos connection, clock sync and MinigameLink
   party/minigame-host.ts mounts one minigame and checks what reaches it
   clock.ts               ClockSync: the page's estimate of the server's clock
+  ui/bracket.ts          renderBracket: a tournament bracket as columns, for any minigame that runs one
   sound.ts               sound effects (Web Audio, no files) and muting
   minigames/             each minigame's page half, and index.ts listing them; kit.ts (board, animation, countdown
                          beeps, movement keys, player strip); for real-time games, prediction.ts (InputTimeline,
@@ -184,7 +187,7 @@ deadlines with `ctx.after`, and time things on the page where fairness matters. 
 on their own page, from the frame GO was shown on to the press event's timestamp, so latency does not count; the server
 only rejects a time longer than it could be (`latestPossibleMs`).
 
-**Real-time minigames** (Coin Rush, Crumble) are server-authoritative, with no lockstep. Pages stream input with
+**Real-time minigames** (Coin Rush, Crumble, Slingshot) are server-authoritative, with no lockstep. Pages stream input with
 `delivery.latest(hz)`; the server applies the newest on each `tick(dtMs)` at `tickHz`, and sends `snapshot()` at the
 protocol's `hz`. Snapshots are taken just after a tick (so `hz` can be at most `tickHz`) and carry that tick's time, so
 the state in each is the state at its time. Pages keep them in a `SnapshotBuffer` (`snapshots.ts`) and draw other
@@ -206,6 +209,13 @@ players `INTERPOLATION_MS` (100 ms) behind `ctx.serverNow()`, between the two sn
    eases the difference in over ~80 ms rather than jumping.
 
 Coin Rush and Crumble both do all four in a few dozen lines; start a new real-time game from whichever is closer.
+
+**Physics objects** (Slingshot's pucks) are better drawn where they are now than 100 ms behind, since players aim at
+them. Snapshots carry each one's velocity, and the page moves each on from the newest snapshot to `ctx.serverNow()`
+with the same physics the server uses (on its own, ignoring the others), easing in whatever a newer snapshot changes
+(a collision) with a `Correction` per puck. A shot flies on the page from the moment it is let go; the message says
+when that was, and the server moves the puck on by however long the message took (up to 200 ms), so the page and the
+server agree on where it is.
 
 Anything the server decides (coins, scores, being pushed by someone) still comes from the snapshots. Coin Rush hides a
 coin the moment you run over it, and shows it again if the server does not agree within 600 ms. Crumble shows a tile
@@ -236,3 +246,12 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   lasted. Alone, you play until you fall. It ends after 2 minutes at most, shared by whoever is still standing. The
   floor goes in each snapshot as a string of which tiles have fallen, plus when each crumbling one was stepped on
   (about 500 bytes). The sizes, speed and fall time are constants in `crumble.ts`.
+- **Slingshot** (`slingshot`). A knockout tournament for 2 to 8. Each match is one against one on a table split by a
+  wall with a gap: grab one of the pucks on your side, which loads it into the elastic band at your end, pull it back
+  and let go. The further back, the harder the shot; pulling to one side angles it. Whoever has had no pucks on their
+  side for half a second wins (4 pucks each). A round's matches are played at once, and anyone with a bye or out of
+  the tournament picks one to watch. The bracket is shown for 6 s before each round, and at the end. With an odd
+  number left, one player has a bye (someone who has not had one yet). A match lasts 90 s at most: then fewer pucks on
+  your side wins, and if it is level, the next puck through wins (or a coin, after 30 s more). Your own side of the
+  table is always on the left. The tournament logic is in `packages/shared/src/bracket.ts` and the bracket's drawing in
+  `apps/client/src/ui/bracket.ts`, ready for another one-against-one minigame.

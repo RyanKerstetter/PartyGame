@@ -315,6 +315,34 @@ export const sfx = {
     sound.tone({ frequency: 440, to: 110, wave: 'triangle', ms: 450, volume: 0.12 })
   },
 
+  // ---------------------------------------------------------------- Slingshot
+
+  // Taking hold of a puck: a soft knock.
+  grab() {
+    sound.noise({ filter: 'bandpass', frequency: 1200, q: 2, ms: 40, volume: 0.15 })
+  },
+  // The band let go: a low twang.
+  twang() {
+    sound.tone({ frequency: 180, to: 95, wave: 'triangle', ms: 260, volume: 0.3, vibrato: { rate: 28, depth: 12 } })
+  },
+  // One of the page's player's pucks goes through to the other side.
+  through() {
+    sound.tone({ frequency: 660, to: 990, ms: 140, volume: 0.18 })
+  },
+  // One comes back through to their side.
+  incoming() {
+    sound.tone({ frequency: 520, to: 330, wave: 'triangle', ms: 180, volume: 0.14 })
+  },
+  // The page's player wins their match, or loses it.
+  matchWon() {
+    sound.tone({ frequency: 659, wave: 'triangle', ms: 120, volume: 0.25 })
+    sound.tone({ frequency: 880, wave: 'triangle', ms: 300, volume: 0.25, delayMs: 110 })
+  },
+  matchLost() {
+    sound.tone({ frequency: 440, wave: 'triangle', ms: 160, volume: 0.22 })
+    sound.tone({ frequency: 330, wave: 'triangle', ms: 380, volume: 0.22, delayMs: 150 })
+  },
+
   // ---------------------------------------------------------------- the party
 
   // A minigame has been picked and is loading.
