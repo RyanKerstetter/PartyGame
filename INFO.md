@@ -49,6 +49,7 @@ packages/shared/src/
   lobby.ts               what the lobby API returns (PublicLobby), player colours
   bracket.ts             a knockout tournament (pairings, byes, standings) for any one-against-one minigame
   reliable-messages.ts   ReliableMessenger (from the MOBA), used for 'acked' delivery
+  random.ts              seededRandom: the same random numbers from the same seed on the server and every page
   lag-simulator.ts       ?lag= support (from the MOBA)
   minigames/
     catalog.ts           MINIGAMES: the list the picker shows
@@ -57,6 +58,21 @@ packages/shared/src/
     coin-rush.ts         Coin Rush (real-time example): protocol and movement
     crumble.ts           Crumble (real-time): protocol, the tile floor, spawning and ranking
     slingshot.ts         Slingshot (real-time tournament): protocol, the table's physics, the bands
+    robot-rumble.ts      Robot Rumble (real-time tournament): protocol, back and forward, attacks and blocks
+    stack.ts             Tower Stack: protocol, the sliding block, cutting off the overhang
+    ring-out.ts          Ring Out (turn-based): protocol, the platform, the turn's physics (the same on both sides)
+    dodge-run.ts         Dodge Run: protocol, the course from a seed, a runner's steps (the same on both sides)
+    duck-shoot.ts        Duck Shoot (real-time): protocol, every duck's flight from a seed, hitting one
+    tanks.ts             Tank Battle (real-time): protocol, the arena's walls, driving and shells
+    chaos-circuit.ts     Chaos Circuit (real-time): protocol, the track, the cars' handling, crashes and laps
+    color-clash.ts       Color Clash: protocol, the words from a seed, scoring
+    quick-draw.ts        Quick Draw (tournament of duels): protocol, the waits, false starts, who wins a round
+    estimation.ts        Estimation: protocol, the rounds, where the dots, angle and line go, how far off
+    color-mixer.ts       Color Mixer: protocol, the targets, how alike two colours look (CIE Lab)
+    hammer-throw.ts      Hammer Throw: protocol, the spin, where a throw goes and whether it is fair
+    echo-sequence.ts     Echo Sequence: protocol, the sequence from a seed, its pace
+    coin-recall.ts       Coin Recall: protocol, where the coins are (from a seed), ranking
+    tug-of-war.ts        Tug of War (real-time tournament): protocol, the rope, counting clicks, who has won
 
 apps/server/src/
   index.ts               HTTP lobby API and Geckos connections
@@ -74,8 +90,8 @@ apps/client/src/
   ui/bracket.ts          renderBracket: a tournament bracket as columns, for any minigame that runs one
   sound.ts               sound effects (Web Audio, no files) and muting
   minigames/             each minigame's page half, and index.ts listing them; kit.ts (board, animation, countdown
-                         beeps, movement keys, player strip); for real-time games, prediction.ts (InputTimeline,
-                         Correction) and snapshots.ts (SnapshotBuffer)
+                         beeps, movement keys, other held keys, player strip, colour mixing); for real-time games,
+                         prediction.ts (InputTimeline, Correction) and snapshots.ts (SnapshotBuffer)
 ```
 
 ## Adding a minigame
@@ -160,6 +176,10 @@ They are all in `sfx` in `apps/client/src/sound.ts`, each a few lines of frequen
 those to change how one sounds, or add one the same way. A minigame plays one with `sfx.coin()` and so on, and
 `countdownBeeps()` from `kit.ts` beeps for each number of a countdown. The party screen plays a chime when a minigame
 is picked and a sound when its results come in (a fanfare for whoever won), so a new minigame has those already.
+Sounds that last as long as something goes on are made with `sound.continuous` (noise, like Perfect Circle's pen) or
+`sound.hum` (a tone whose pitch follows `set`, like Chaos Circuit's engine: kept low, muffled and quiet, with a second
+tone a few Hz off so it throbs rather than buzzes), and stopped when the minigame ends. A
+steady hiss soon grates, though: Hammer Throw's spin is a whoosh each time the hammer comes round instead.
 
 **Sound on/Sound off** in the party bar mutes everything, and the browser remembers it. Browsers keep a page silent
 until it has been clicked or a key pressed on it; anyone who clicked to join has, and otherwise sound starts from
@@ -182,12 +202,16 @@ Put a counter in the data if order matters.
 
 ### Turn-based and real-time
 
-**Event-driven minigames** (Split Second, Perfect Circle) use `tickHz: 0` and no snapshot. They send events, set
-deadlines with `ctx.after`, and time things on the page where fairness matters. Split Second times each player's press
-on their own page, from the frame GO was shown on to the press event's timestamp, so latency does not count; the server
-only rejects a time longer than it could be (`latestPossibleMs`).
+**Event-driven minigames** (Split Second, Quick Draw, Perfect Circle, Estimation, Color Mixer, Tower Stack, Ring Out,
+Color Clash, Echo Sequence, Hammer Throw, Coin Recall) use `tickHz: 0` and no snapshot. They send events, set deadlines with `ctx.after`, and time things on the page where fairness matters. Split
+Second times each player's press on their own page, from the frame GO was shown on to the press event's timestamp, so
+latency does not count; the server only rejects a time longer than it could be (`latestPossibleMs`). Tower Stack,
+Color Clash, Quick Draw and Hammer Throw time each drop, answer, press and hold the same way. Nothing tells a page when anyone else pressed in Split Second:
+hearing that would be a clue.
 
-**Real-time minigames** (Coin Rush, Crumble, Slingshot) are server-authoritative, with no lockstep. Pages stream input with
+**Real-time minigames** (Coin Rush, Crumble, Slingshot, Robot Rumble, Tug of War, Duck Shoot, Tank Battle, Chaos
+Circuit) are
+server-authoritative, with no lockstep. Pages stream input with
 `delivery.latest(hz)`; the server applies the newest on each `tick(dtMs)` at `tickHz`, and sends `snapshot()` at the
 protocol's `hz`. Snapshots are taken just after a tick (so `hz` can be at most `tickHz`) and carry that tick's time, so
 the state in each is the state at its time. Pages keep them in a `SnapshotBuffer` (`snapshots.ts`) and draw other
@@ -208,14 +232,20 @@ players `INTERPOLATION_MS` (100 ms) behind `ctx.serverNow()`, between the two sn
    tick's movement at a turn (a few units). Each newer snapshot can move the prediction that little: a `Correction`
    eases the difference in over ~80 ms rather than jumping.
 
-Coin Rush and Crumble both do all four in a few dozen lines; start a new real-time game from whichever is closer.
+Coin Rush and Crumble both do all four in a few dozen lines; start a new real-time game from whichever is closer. Tank
+Battle and Chaos Circuit predict a tank and a car the same way (the state is a pose and a velocity rather than a point,
+and `step` is the shared driving function, which knows the walls but not the other players: crashes come from the
+server and are eased in). A button press that must not be lost in an input stream goes in it as a count (Tank
+Battle's `shots`), so a later message carries an earlier press. A press is either acted on when it arrives or
+dropped: Tank Battle does not keep a shot pressed during the reload for later, and the page does not count one.
 
 **Physics objects** (Slingshot's pucks) are better drawn where they are now than 100 ms behind, since players aim at
 them. Snapshots carry each one's velocity, and the page moves each on from the newest snapshot to `ctx.serverNow()`
 with the same physics the server uses (on its own, ignoring the others), easing in whatever a newer snapshot changes
 (a collision) with a `Correction` per puck. A shot flies on the page from the moment it is let go; the message says
 when that was, and the server moves the puck on by however long the message took (up to 200 ms), so the page and the
-server agree on where it is.
+server agree on where it is. Its stray is worked out from a seed the server picks for the match and the shot's grab
+number (`shotStray`), so the page flies it the same way the server will without being told.
 
 Anything the server decides (coins, scores, being pushed by someone) still comes from the snapshots. Coin Rush hides a
 coin the moment you run over it, and shows it again if the server does not agree within 600 ms. Crumble shows a tile
@@ -223,12 +253,29 @@ crumbling the moment you step on it, the same way. Since your own player is draw
 your moves reach it (about half a round trip and a tick ahead of the server's clock), Crumble draws the floor as it
 will be then too, so a hole you see under you is one the server will find there.
 
+**Worked out the same on both sides.** Some minigames send only a seed or a few numbers and let each page work out
+the rest with the same shared code as the server, from `seededRandom` (`packages/shared/src/random.ts`):
+
+- Duck Shoot's ducks all fly from a seed (`makeDucks`, `duckAt`), so a page draws them exactly where the server has
+  them now. A shot says when it was fired, and the server looks where the ducks were then, up to 250 ms back.
+- Ring Out sends each turn's start (positions and launch speeds) and the page runs the turn itself (`simulateTurn`).
+  That code uses only + - * / and square roots, which every JavaScript engine works out bit for bit alike, so the turn
+  a page shows is the turn the server ran. (Sines, cosines and `Math.hypot` are allowed to differ between engines in
+  the last digit, so code that must agree exactly avoids them.)
+- Dodge Run's page runs its own runner in fixed 5 ms steps and sends each jump and duck with its step. The server runs
+  the same steps with the same inputs (`RunnerSim`), as far as the page says it has got (and no further than there has
+  been time for), so it decides when a player crashed from what they did, not from what their page claims. It also
+  passes every input on to everyone else (`moved`), and each page runs every other player the same way, 200 ms behind
+  its own clock (by when their inputs have arrived), so they run smoothly rather than jumping on with each snapshot.
+  An input that arrives later than that has that player's run made again from the start.
+
 The server's repeating timers correct for drift, so a 60 Hz tick really is 60 a second on average, even on Windows,
 where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given the real `dtMs`.
 
 ## The minigames
 
-- **Split Second** (`exact-time`). You are shown a target (2 to 9 s, to the hundredth). After a 3 s countdown the
+- **Split Second** (`exact-time`). You are shown a target (2 to 9 s, to the hundredth). Nobody is shown when anyone
+  else presses, until the reveal. After a 3 s countdown the
   hidden clock starts and you press once. The closest wins, early or late. You have 5 s past the target before you are
   out.
 - **Perfect Circle** (`circle-draw`). A circle (radius 70 to 230 on a 600-unit board) is shown for 2.5 s, then hidden.
@@ -246,12 +293,115 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   lasted. Alone, you play until you fall. It ends after 2 minutes at most, shared by whoever is still standing. The
   floor goes in each snapshot as a string of which tiles have fallen, plus when each crumbling one was stepped on
   (about 500 bytes). The sizes, speed and fall time are constants in `crumble.ts`.
-- **Slingshot** (`slingshot`). A knockout tournament for 2 to 8. Each match is one against one on a table split by a
-  wall with a gap: grab one of the pucks on your side, which loads it into the elastic band at your end, pull it back
-  and let go. The further back, the harder the shot; pulling to one side angles it. Whoever has had no pucks on their
-  side for half a second wins (4 pucks each). A round's matches are played at once, and anyone with a bye or out of
-  the tournament picks one to watch. The bracket is shown for 6 s before each round, and at the end. With an odd
-  number left, one player has a bye (someone who has not had one yet). A match lasts 90 s at most: then fewer pucks on
-  your side wins, and if it is level, the next puck through wins (or a coin, after 30 s more). Your own side of the
-  table is always on the left. The tournament logic is in `packages/shared/src/bracket.ts` and the bracket's drawing in
-  `apps/client/src/ui/bracket.ts`, ready for another one-against-one minigame.
+- **Slingshot** (`slingshot`). A knockout tournament for 2 to 8. Each match is one against one on a long table, split
+  across the middle by a wall with a gap a puck only just fits through (about 14 units either side of dead centre).
+  Drag one of the pucks on your side back into the elastic band at your end: past the band it stretches round the
+  puck, and letting go there shoots it, harder the further back. Every shot strays a little, up to 5° off line and
+  15% faster or slower (most by much less), so even a dead-centre shot rattles back now and then. Let go in front
+  of the band and the puck is just put down. Pucks coming back bounce off your band. Whoever has had no pucks on their side for half a second wins (4 pucks each). Your side is always at the
+  bottom. Each half of the table is in its player's colour, and so are the pucks that started on it, wherever they
+  go: a puck's colour says whose it was at the start, not whose side it is on now. A round's matches are played at
+  once, and anyone with a bye or out of the tournament picks one to watch. The bracket is shown for 6 s before each
+  round, and at the end. With an odd number left, one player has a bye (someone who has not had one yet). A match
+  lasts 90 s at most: then fewer pucks on your side wins, and if it is level, the next puck through wins (or a coin,
+  after 30 s more). The sizes, power and friction are constants in `slingshot.ts`. The tournament logic is in
+  `packages/shared/src/bracket.ts` and the bracket's drawing in `apps/client/src/ui/bracket.ts`, ready for another
+  one-against-one minigame.
+- **Robot Rumble** (`robot-rumble`). A knockout tournament for 2 to 8, run like Slingshot's (the same bracket, byes,
+  watching and overtime). Two robots box toe to toe in a ring, each player's on the left of their own screen. J or
+  Space jabs (lands after 120 ms) and hits a robot that is not blocking (hold S or ↓); a jab into a block stuns the
+  jabber for 1 s, long enough for the blocker to jab back. K throws an uppercut, which goes through a block but winds
+  up for 200 ms first, and a jab that lands in that time stops it. So a block beats a jab, a jab beats an uppercut,
+  and an uppercut beats a block. Dropping a guard takes 150 ms: a robot cannot attack until then after it stops
+  blocking, and an attack pressed while blocking starts that much later. So nobody blocking can see an uppercut
+  coming, let go and jab it first (that would take at least 150 + 120 ms): they have to guess it, and the risk of an
+  uppercut is a jab thrown early. A jab stuns for 250 ms and an uppercut for 450 ms, and a robot that is hit loses
+  whatever it was doing. Two attacks that land at once both hit. The first to land 5
+  hits wins the match; after 60 s, more hits wins, and if it is level the next hit wins (or a coin, after 20 s more).
+  The timings are constants in `robot-rumble.ts`.
+- **Tower Stack** (`stack`). Everyone builds a tower of their own, with everyone else's drawn small beside it. A block
+  slides from side to side over the top; click or press Space to drop it, and whatever hangs over the block below is
+  cut off, so the tower narrows. Within 4 units of dead on it lands dead on, with a chime that rises with each in a
+  row. Each block slides a little faster, and its slide reaches far enough that even the first can miss altogether,
+  which ends that player's tower. The highest tower when everyone has missed, or after 40 s, wins.
+- **Ring Out** (`ring-out`). For 2 to 8 on a round platform. Each turn everyone drags out an arrow from their disc (its
+  length is how hard) within 7 s, in secret; when everyone has, or the time is up, everyone's arrow is shown for a
+  second, and then they all launch at once. They slide, knock into each other and stop; anyone whose middle goes over
+  the edge is out. Then the platform shrinks by 30 (to 90 at the least: the edge it will shrink to is shown dashed
+  while aiming), and anyone beyond the new edge falls too, the moment the shrinking edge reaches them (so the nearer
+  the middle, the later). The last one standing wins. Everyone else ranks by when they fell, to the step: so if the
+  last ones all go out in the same turn, the last of them to fall wins.
+- **Dodge Run** (`dodge-run`). Everyone runs the same endless course at once, fast and getting faster (450 to 1100
+  units a second, 14 faster each second). Jump the barriers (Space, W, ↑ or a click; some come in close pairs, cleared
+  in one jump), duck under the drones at head height (hold S or ↓), and do not jump into the high ones. Drones come
+  from 3 s in and high ones from 8 s. Ducking in the air drops you faster. Everyone else is drawn faintly where they
+  are on the course a moment ago, a little behind you. Furthest wins; it ends when everyone has crashed, or after 150 s. Obstacles are
+  never closer together than a jump and a little more, and a bot that only reacts to what is ahead gets through 150 s
+  of every course tried, so it is always possible, just very fast. The speeds and gaps are constants in
+  `dodge-run.ts`.
+- **Duck Shoot** (`duck-shoot`). Ducks fly up out of the reeds for 45 s, zigzag about and fly off after 3.5 to 6.5 s.
+  Click to shoot (once every 350 ms); the first shot to reach a duck gets it, and most ducks wins. Everyone sees
+  everyone's crosshair. There are 8 ducks and 9 more per player. How hard it is lives at the top of `duck-shoot.ts`:
+  `DUCK_RADIUS` (12: how close a shot must be, and the size drawn), the numbers of ducks, their speeds, how long they
+  stay, and the wait between shots.
+- **Tank Battle** (`tanks`). For 2 to 8, starting round the edge of an arena with walls in it, facing the middle, on
+  eight fixed start places well clear of the walls, spread as evenly as the number of players allows (two start
+  opposite each other). A/D turn on the spot, W/S drive forwards and backwards, Space fires (every 500 ms, at most 3
+  shells out; a bar under your tank shows the reload, and a press before it is full does nothing). Shells bounce
+  once off a wall, and a shell that has bounced can hit its own tank. Three hits destroy a tank. The last tank standing
+  wins; after 3 minutes, those left rank by hits left.
+- **Chaos Circuit** (`chaos-circuit`). A 3-lap race on a winding track with barriers. W/↑ accelerates, S/↓ brakes and
+  reverses, A/D or ←/→ steers. The cars slide in the corners, bounce off the barriers and crash into each other: a
+  knock from the side sends a car spinning. How far round each car is counts along the track's middle line, so going
+  backwards takes it off again. Once someone finishes, the rest have 15 s; then the others are placed by how far round
+  they got. The handling numbers and the track's corners are constants in `chaos-circuit.ts` (no two stretches of it
+  may come within a track's width of each other).
+- **Color Clash** (`color-clash`). 24 colour words (RED, BLUE...) each printed in a coloured ink, the same words for
+  everyone. Accept a word (← or A) if its ink is the colour it names, reject it (→ or D) if not. Each answer shows
+  right or wrong at once, and everyone sees how far through everyone else is. Fewest mistakes wins, and of those with
+  as few, the fastest. You have 60 s; anyone who has not answered them all comes after everyone who has.
+- **Quick Draw** (`quick-draw`). A knockout tournament of duels for 2 to 8, run like Slingshot's (the same bracket,
+  byes and watching). Two cowboys face each other across a dusk desert, the page's own player on the left. Each round
+  of a duel has a "ready" (1.5 s), then a wait of 1.5 to 5 s (a gust of wind, a heartbeat, maybe a tumbleweed), then a
+  bell and DRAW; the first to press Space or click after it fires first and wins the round, and the other cowboy goes
+  down. A round is decided as soon as someone fires: 150 ms after the first shot reaches the server (so a shot fired
+  sooner by a player further away, heard a moment later, still wins), or at once for a false start. A press before DRAW, or within 100 ms of it (nobody reacts that fast, as in a sprint start), is a false start,
+  and the round goes to the other. A round where both false-start, neither fires, or both fire at exactly the same
+  moment is played again. The first to win 3 rounds wins the duel; one that goes 9 rounds is settled by who has won
+  more (or a coin). The timings are constants in `quick-draw.ts`.
+- **Estimation** (`estimation`). Three rounds, one of each kind in a random order. Dots (15 to 150) flash for 1.5 s:
+  type how many. An angle (20 to 160 degrees) or a line is shown for 2 s and hidden: drag a slider until the one you
+  make (turned another way) is the same, and lock it in. You have 12 s. How far off counts as a share of the answer
+  (at most 100%, which no guess also counts as); the least off over the three wins. The ranges and times are
+  constants in `estimation.ts`.
+- **Color Mixer** (`color-mixer`). Three rounds of 20 s: match the target colour with red, green and blue sliders
+  (each slider's track shows the colours it would make) and lock it in; when the time is up it is locked as it
+  stands. How close is 100 less the CIE76 colour difference (in Lab, which follows the eye), so 100 is a perfect
+  match. The best match on average wins. At the reveal the real values are shown: the target's red, green and blue
+  under its swatch, and for each player what they mixed and how far each channel was out (+8 is 8 too much, −11 is
+  11 too little).
+- **Hammer Throw** (`hammer-throw`). Three throws each in 45 s, everyone on a field of their own with everyone's
+  throws marked. Hold Space (or the mouse button) to spin: the hammer speeds up for as long as it is held (two turns a
+  second after 4 s), and is let go of anyway at 6.5 s. Let go and it flies off the way it was going, as far as it
+  was going fast (4.4 m for each radian a second, so about 56 m after 4 s and 91.5 m at the most). It has to land in
+  the 40-degree sector or it is a foul, and only one let go of dead centre goes the whole way: at the sector's edge it
+  loses 30%. The longer the spin, the further, but the shorter the moment to let go: about 55 ms a turn after 4 s,
+  35 ms after 6 s. A readout by the circle says how far it would go now, and a bar how long is left. Each throw starts
+  from another place on the circle. The longest fair throw wins.
+- **Echo Sequence** (`echo-sequence`). Nine plain pads in a 3 × 3 grid, alike but for where they are and the note
+  each plays (soft, low notes up a pentatonic scale from G3). A sequence lights up and plays (3 long to start, one
+  longer each round, a little faster each time: 430 ms a pad at first, down to 220 ms), then everyone repeats it by
+  clicking the pads or pressing 1 to 9 (left to right, top row first; the number pad as it is laid out). The first mistake, or running out of time, puts you out; the last one in wins, and those out in
+  the same round share a place. Everyone gets the same sequence.
+- **Tug of War** (`tug-of-war`). A knockout tournament for 2 to 8, run like Slingshot's (the same bracket, byes and
+  watching). Two players hold a rope over a mud pit, with a ribbon in the middle. Every click (or press of Space)
+  pulls it a little towards the one who clicked (3 units; the lines are 100 out, so a lead of 34 clicks): the rope is
+  simply the difference in clicks. Pull the ribbon past your line and you win, and the other goes in the mud; if
+  nobody has after 30 s, whoever has it on their side wins (level, whoever clicked more; still level, a coin). The
+  page streams its click count, and the server counts no more than 16 clicks a second (and a burst of 3), so holding a
+  key or a script does no better than a quick hand. The page moves the rope by its own clicks at once.
+- **Coin Recall** (`coin-recall`). An 11 × 11 board with 20 gold coins on it, the same for everyone, shown for 3 s
+  and then closed. Each player then has 20 guesses (as many as there were coins) and 30 s: click the squares you
+  remember coins on, one at a time. Each guess is final, and shows at once whether it found a coin. At the end every
+  coin is shown, the missed ones faintly. Most coins found wins; of those level, whoever finished guessing sooner. The
+  numbers are constants in `coin-recall.ts`.

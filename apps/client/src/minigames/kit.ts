@@ -59,6 +59,14 @@ export function createBoard(parent: HTMLElement, width: number, height: number):
   }
 }
 
+// A colour (#rrggbb) moved `amount` of the way (0 to 1) toward another: lighter toward white, darker toward black.
+export function mixColor(from: string, to: string, amount: number): string {
+  const read = (hex: string): number[] => [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16) || 0)
+  const [a, b] = [read(from), read(to)]
+  const mixed = a.map((value, index) => Math.round(value + (b[index] - value) * Math.min(1, Math.max(0, amount))))
+  return `#${mixed.map((value) => value.toString(16).padStart(2, '0')).join('')}`
+}
+
 // Calls `frame` on every animation frame, with the frame's time, until the returned function is called.
 export function animate(frame: (now: number) => void): () => void {
   let handle = requestAnimationFrame(function step(now) {
@@ -125,6 +133,42 @@ export function createDirectionKeys(): DirectionKeys {
       }
       return { x: Math.sign(x), y: Math.sign(y) }
     },
+    destroy() {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    },
+  }
+}
+
+export type HeldKeys = {
+  // Whether any of these keys (KeyboardEvent codes) is held now.
+  down(...codes: string[]): boolean
+  destroy(): void
+}
+
+// Keys a minigame plays with, besides (or instead of) the movement keys: which are held, and a call the moment one
+// goes down (not again while it is held). The page does not scroll or click buttons with them while it is on, and
+// everything is let go when the page loses focus.
+export function createHeldKeys(codes: readonly string[], onPress?: (code: string, event: KeyboardEvent) => void): HeldKeys {
+  const wanted = new Set(codes)
+  const held = new Set<string>()
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!wanted.has(event.code)) return
+    event.preventDefault()
+    if (event.repeat || held.has(event.code)) return
+    held.add(event.code)
+    onPress?.(event.code, event)
+  }
+  const onKeyUp = (event: KeyboardEvent): void => {
+    held.delete(event.code)
+  }
+  const onBlur = (): void => held.clear()
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', onBlur)
+  return {
+    down: (...keys) => keys.some((code) => held.has(code)),
     destroy() {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)

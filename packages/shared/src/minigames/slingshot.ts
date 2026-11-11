@@ -3,44 +3,54 @@ import { BracketSchema } from '../bracket.js'
 import { LOBBY_MAX_PLAYERS } from '../lobby.js'
 import { defineMinigame, delivery, message } from '../minigame.js'
 
-// Slingshot: a knockout tournament of one-against-one matches on a table split by a wall with a gap in the middle.
-// Each player has an elastic band across their end of the table. They grab a puck on their side (which loads it
-// into the band), pull it back, and let go to shoot it, aiming for the gap. A puck through the gap is the other
-// player's problem. Whoever has had no pucks on their side for half a second wins the match.
+// Slingshot: a knockout tournament of one-against-one matches on a long table split across the middle by a wall,
+// with a gap in it that a puck only just fits through. Each player has an elastic band across their end. They drag a
+// puck on their side back into the band, pull, and let go to shoot it at the gap. A puck through the gap is the other
+// player's problem. Whoever has had no pucks on their side for half a second wins the match. Pucks that come back
+// bounce off the band, as off a cushion: only a puck being pulled is ever behind it.
 //
-// The server runs the physics. A page's own pull is its own (only where the puck is held is sent, so others see it),
+// The table runs up the screen. The first player of a match (side 0) is at the bottom, the second (side 1) at the top;
+// each page turns the table round so its own player's side is at the bottom.
+//
+// The server runs the physics. A page's own drag is its own (only where the puck is held is sent, so others see it),
 // and its shot flies on the page from the moment it is let go: the shot says when that was, and the server moves the
 // puck on by the time it took to arrive, so both agree where it is. Pages draw pucks where they are now, moved on
 // from the newest snapshot, rather than a moment behind: they are what everyone is aiming at.
 
 // ---------------------------------------------------------------------------- the table
 
-export const SLING_WIDTH = 900
-export const SLING_HEIGHT = 480
-export const SLING_MIDDLE = SLING_WIDTH / 2
+export const SLING_WIDTH = 500
+export const SLING_HEIGHT = 900
+// The middle wall runs across the table at this height.
+export const SLING_MIDDLE = SLING_HEIGHT / 2
 export const SLING_WALL = 14
-// The gap in the middle wall, centred on the table.
-export const SLING_GAP = 60
-export const SLING_GAP_TOP = (SLING_HEIGHT - SLING_GAP) / 2
-export const SLING_GAP_BOTTOM = SLING_GAP_TOP + SLING_GAP
-export const SLING_PUCK_RADIUS = 15
+export const SLING_PUCK_RADIUS = 24
+// The gap in the middle wall, centred: a puck only just fits.
+export const SLING_GAP = SLING_PUCK_RADIUS * 2 + 16
+export const SLING_GAP_LEFT = (SLING_WIDTH - SLING_GAP) / 2
+export const SLING_GAP_RIGHT = SLING_GAP_LEFT + SLING_GAP
 export const SLING_PUCKS_PER_SIDE = 4
-// How far each band is from its end of the table. A puck is held between the band and the end.
-export const SLING_BAND = 80
+// How far each band is from its end of the table.
+export const SLING_BAND = 100
 
 // ---------------------------------------------------------------------------- the feel
 
-// Shot speed (units a second) for each unit a puck is pulled back behind its band, and the most there is.
-export const SLING_POWER = 23
+// Shot speed (units a second) for each unit a puck is pulled back behind its band, the least a pulled puck goes (so
+// it always clears the band), and the most.
+export const SLING_POWER = 19
+export const SLING_MIN_SPEED = 150
 export const SLING_MAX_SPEED = 1_500
-// A pull shorter than this puts the puck down without shooting it.
-export const SLING_MIN_PULL = 4
+// How far a shot strays from where it was aimed: up to this many degrees either way, and up to this share faster or
+// slower. Most shots stray much less than the most (see shotStray).
+export const SLING_STRAY_DEGREES = 7
+export const SLING_STRAY_SPEED = 0.15
 // How quickly pucks slow down (a speed is multiplied by e^-FRICTION each second), and when they stop.
 const FRICTION = 1.1
 const STOP_SPEED = 8
-// How much speed is kept bouncing off a cushion, the middle wall, and another puck.
+// How much speed is kept bouncing off a cushion, the middle wall, a band, and another puck.
 const CUSHION_BOUNCE = 0.8
 const WALL_BOUNCE = 0.75
+const BAND_BOUNCE = 0.6
 const PUCK_BOUNCE = 0.9
 // No puck moves further than this in one step of the physics, so none can pass through the middle wall.
 const MAX_STEP = 6
@@ -64,7 +74,7 @@ export type Puck = { x: number; y: number; vx: number; vy: number }
 
 const RunTime = z.number().int().nonnegative()
 const PuckIndex = z.number().int().min(0).max(SLING_PUCKS_PER_SIDE * 2 - 1)
-const Coordinate = z.number().finite().min(-100).max(SLING_WIDTH + 100)
+const Coordinate = z.number().finite().min(-100).max(Math.max(SLING_WIDTH, SLING_HEIGHT) + 100)
 // Which grab of the player's this is. A page numbers its grabs, so the server can tell a late message about one that
 // has ended from one about the one going on.
 const Grab = z.number().int().positive()
@@ -73,7 +83,7 @@ export const slingshot = defineMinigame({
   id: 'slingshot',
   name: 'Slingshot',
   summary: 'Real-time knockout tournament: sling your pucks through the gap until your side is empty.',
-  controls: 'Grab one of your pucks, pull it back against the band and let go to shoot. Clear your side to win the match.',
+  controls: 'Drag one of your pucks back into the band at your end, pull, and let go. The gap only just fits a puck.',
   minPlayers: 2,
   maxPlayers: LOBBY_MAX_PLAYERS,
   tickHz: 60,
@@ -107,12 +117,14 @@ export const slingshot = defineMinigame({
           slot: z.number().int().nonnegative(),
           // Every puck: x, y, and its velocity (units a second).
           pucks: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])),
-          // For each side (0 the first player, on the left; 1 the second): the puck they hold, or -1.
+          // For each side (0 the first player, at the bottom; 1 the second): the puck they hold, or -1.
           held: z.tuple([z.number().int().min(-1), z.number().int().min(-1)]),
           // For each side: the last grab the server has finished with (let go, or turned down).
           ended: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]),
           overtime: z.boolean(),
           winner: z.string().nullable(),
+          // What each shot's stray is worked out from (see shotStray), chosen by the server for the match.
+          seed: z.number().int().nonnegative(),
         })),
       }),
     },
@@ -121,49 +133,84 @@ export const slingshot = defineMinigame({
 
 // ---------------------------------------------------------------------------- where things are
 
-export function sideOf(x: number): Side {
-  return x < SLING_MIDDLE ? 0 : 1
+// Whose side of the middle wall a point is on.
+export function sideOf(y: number): Side {
+  return y >= SLING_MIDDLE ? 0 : 1
 }
 
-// The x of a side's band.
-export function bandX(side: Side): number {
-  return side === 0 ? SLING_BAND : SLING_WIDTH - SLING_BAND
+// The height of a side's band.
+export function bandY(side: Side): number {
+  return side === 0 ? SLING_HEIGHT - SLING_BAND : SLING_BAND
 }
 
-// Where a held puck can be: between its side's band and end, on the table.
-export function clampToPull(side: Side, x: number, y: number): { x: number; y: number } {
+// Where a held puck can be: anywhere on its side, clear of the middle wall.
+export function clampToSide(side: Side, x: number, y: number): { x: number; y: number } {
   const [min, max] = side === 0
-    ? [SLING_PUCK_RADIUS, bandX(0)]
-    : [bandX(1), SLING_WIDTH - SLING_PUCK_RADIUS]
-  return { x: clamp(x, min, max), y: clamp(y, SLING_PUCK_RADIUS, SLING_HEIGHT - SLING_PUCK_RADIUS) }
+    ? [SLING_MIDDLE + SLING_WALL / 2 + SLING_PUCK_RADIUS, SLING_HEIGHT - SLING_PUCK_RADIUS]
+    : [SLING_PUCK_RADIUS, SLING_MIDDLE - SLING_WALL / 2 - SLING_PUCK_RADIUS]
+  return { x: clamp(x, SLING_PUCK_RADIUS, SLING_WIDTH - SLING_PUCK_RADIUS), y: clamp(y, min, max) }
 }
 
-// How far behind its band a puck at `x` is pulled.
-export function pullDepth(side: Side, x: number): number {
-  return Math.max(0, side === 0 ? bandX(0) - x : x - bandX(1))
+// How far behind its band a puck at height `y` is pulled (0 in front of it).
+export function pullDepth(side: Side, y: number): number {
+  return Math.max(0, side === 0 ? y - bandY(0) : bandY(1) - y)
 }
 
 // The shot from letting go of a puck at (x, y): as fast as it is pulled back deep, and along the line between the
-// band's two halves as they would pull it (their ends are the table's corners), so pulling to one side angles it.
-export function launchVelocity(side: Side, x: number, y: number): { vx: number; vy: number } {
-  const depth = pullDepth(side, x)
-  if (depth < SLING_MIN_PULL) return { vx: 0, vy: 0 }
-  const band = bandX(side)
-  const toTop = unit(band - x, -y)
-  const toBottom = unit(band - x, SLING_HEIGHT - y)
-  const direction = unit(toTop.x + toBottom.x, toTop.y + toBottom.y)
-  const speed = Math.min(SLING_MAX_SPEED, depth * SLING_POWER)
-  return { vx: direction.x * speed, vy: direction.y * speed }
+// band's two halves as they would pull it (their ends are the table's sides), so pulling far to one side angles it.
+// A puck let go of in front of the band is just put down.
+// `stray` turns it a little and makes it a little faster or slower (see shotStray).
+export function launchVelocity(side: Side, x: number, y: number, stray: Stray = NO_STRAY): { vx: number; vy: number } {
+  const depth = pullDepth(side, y)
+  if (depth <= 0) return { vx: 0, vy: 0 }
+  const band = bandY(side)
+  const toLeft = unit(-x, band - y)
+  const toRight = unit(SLING_WIDTH - x, band - y)
+  const direction = unit(toLeft.x + toRight.x, toLeft.y + toRight.y)
+  const speed = Math.min(SLING_MAX_SPEED, Math.max(SLING_MIN_SPEED, depth * SLING_POWER)) * stray.speed
+  const cos = Math.cos(stray.angle)
+  const sin = Math.sin(stray.angle)
+  return { vx: (direction.x * cos - direction.y * sin) * speed, vy: (direction.x * sin + direction.y * cos) * speed }
 }
 
-// Where the pucks start: a column on each side, clear of the middle so a straight shot has a way through.
+// How a shot strays: an angle (radians) to turn it by, and what to multiply its speed by.
+export type Stray = { angle: number; speed: number }
+const NO_STRAY: Stray = { angle: 0, speed: 1 }
+
+// How one of a player's shots strays, from the match's seed and which of their grabs it was. Anyone with the same
+// three numbers works out the same stray, so the page that shoots can fly its shot the way the server will, without
+// waiting to be told. Each part is the sum of two random numbers, so a stray near nothing is likelier than one near
+// the most.
+export function shotStray(seed: number, side: Side, grab: number): Stray {
+  const random = seededRandom((seed ^ Math.imul(grab, 0x9e3779b1) ^ Math.imul(side + 1, 0x85ebca6b)) >>> 0)
+  const spread = (): number => random() + random() - 1
+  return {
+    angle: (spread() * SLING_STRAY_DEGREES * Math.PI) / 180,
+    speed: 1 + spread() * SLING_STRAY_SPEED,
+  }
+}
+
+// A small random number generator (mulberry32) that gives the same numbers from the same seed everywhere.
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = state
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// Where the pucks start: a row across the middle of each side, clear of the centre so a straight shot has a way
+// through.
 export function startingPucks(): Puck[] {
   const pucks: Puck[] = []
   for (const side of [0, 1] as const) {
     for (let index = 0; index < SLING_PUCKS_PER_SIDE; index += 1) {
       pucks.push({
-        x: side === 0 ? SLING_MIDDLE * 0.55 : SLING_WIDTH - SLING_MIDDLE * 0.55,
-        y: (SLING_HEIGHT * (index + 0.5)) / SLING_PUCKS_PER_SIDE,
+        x: (SLING_WIDTH * (index + 0.5)) / SLING_PUCKS_PER_SIDE,
+        y: side === 0 ? SLING_HEIGHT * 0.75 : SLING_HEIGHT * 0.25,
         vx: 0,
         vy: 0,
       })
@@ -172,17 +219,17 @@ export function startingPucks(): Puck[] {
   return pucks
 }
 
-// How many pucks are on each side (a held puck is on its holder's).
+// How many pucks are on each side.
 export function puckCounts(pucks: readonly Puck[]): [number, number] {
   const counts: [number, number] = [0, 0]
-  for (const puck of pucks) counts[sideOf(puck.x)] += 1
+  for (const puck of pucks) counts[sideOf(puck.y)] += 1
   return counts
 }
 
 // ---------------------------------------------------------------------------- physics
 
 // Moves every puck on by `ms`, except held ones, which stay where they are held and which nothing hits. Pucks slow
-// down, bounce off the cushions round the table and the middle wall, and off each other.
+// down, and bounce off the cushions round the table, the middle wall, the bands (from in front), and each other.
 export function stepPucks(pucks: Puck[], held: ReadonlySet<number>, ms: number): void {
   let fastest = 0
   pucks.forEach((puck, index) => {
@@ -227,6 +274,7 @@ function movePuck(puck: Puck, ms: number): void {
     puck.vy = 0
   }
   bounceOffCushions(puck)
+  bounceOffBands(puck)
   bounceOffWall(puck)
 }
 
@@ -248,10 +296,25 @@ function bounceOffCushions(puck: Puck): void {
   }
 }
 
-// The middle wall is two blocks, above and below the gap. A puck touching one is pushed out of it, and bounces.
+// A puck coming at a band from in front bounces off it. One behind it (just shot) goes out through it.
+function bounceOffBands(puck: Puck): void {
+  const r = SLING_PUCK_RADIUS
+  const bottom = bandY(0)
+  if (puck.y <= bottom && puck.y + r > bottom && puck.vy > 0) {
+    puck.y = bottom - r
+    puck.vy = -puck.vy * BAND_BOUNCE
+  }
+  const top = bandY(1)
+  if (puck.y >= top && puck.y - r < top && puck.vy < 0) {
+    puck.y = top + r
+    puck.vy = -puck.vy * BAND_BOUNCE
+  }
+}
+
+// The middle wall is two blocks, either side of the gap. A puck touching one is pushed out of it, and bounces.
 const WALL_BLOCKS = [
-  { left: SLING_MIDDLE - SLING_WALL / 2, right: SLING_MIDDLE + SLING_WALL / 2, top: 0, bottom: SLING_GAP_TOP },
-  { left: SLING_MIDDLE - SLING_WALL / 2, right: SLING_MIDDLE + SLING_WALL / 2, top: SLING_GAP_BOTTOM, bottom: SLING_HEIGHT },
+  { left: 0, right: SLING_GAP_LEFT, top: SLING_MIDDLE - SLING_WALL / 2, bottom: SLING_MIDDLE + SLING_WALL / 2 },
+  { left: SLING_GAP_RIGHT, right: SLING_WIDTH, top: SLING_MIDDLE - SLING_WALL / 2, bottom: SLING_MIDDLE + SLING_WALL / 2 },
 ]
 
 function bounceOffWall(puck: Puck): void {
@@ -269,9 +332,9 @@ function bounceOffWall(puck: Puck): void {
       puck.y = nearestY + ny * SLING_PUCK_RADIUS
     } else {
       // Its centre is in the wall (steps are too short for this, but still): out on the side it is on.
-      nx = puck.x < SLING_MIDDLE ? -1 : 1
-      ny = 0
-      puck.x = (nx < 0 ? block.left : block.right) + nx * SLING_PUCK_RADIUS
+      nx = 0
+      ny = puck.y < SLING_MIDDLE ? -1 : 1
+      puck.y = (ny < 0 ? block.top : block.bottom) + ny * SLING_PUCK_RADIUS
     }
     const into = puck.vx * nx + puck.vy * ny
     if (into < 0) {

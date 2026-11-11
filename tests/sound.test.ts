@@ -74,7 +74,8 @@ const { sfx, sound } = await import('../apps/client/src/sound.ts')
 
 test('every sound effect is one a browser would play, and every sound in it stops', () => {
   for (const [name, play] of Object.entries(sfx)) {
-    if (name === 'pen') continue
+    // Those that go on until they are stopped are tried on their own, below.
+    if (name === 'pen' || name === 'engine') continue
     const before = sources.length
     assert.doesNotThrow(() => play(), name)
     assert.ok(sources.length > before, `${name} makes a sound`)
@@ -92,6 +93,19 @@ test('the pen scratches until it is lifted', () => {
   pen.stop()
   pen.set(1)
   assert.equal(scratch.stopped, true)
+})
+
+test('the engine hums until the race is over', () => {
+  const engine = sfx.engine()
+  const hum = sources.at(-1)!
+  assert.equal(hum.kind, 'oscillator')
+  engine.set(0)
+  engine.set(1)
+  engine.set(-3)
+  assert.equal(hum.stopped, false)
+  engine.stop()
+  engine.stop()
+  assert.equal(hum.stopped, true)
 })
 
 test('muted, nothing is played, and the page says so', () => {

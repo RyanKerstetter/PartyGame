@@ -160,6 +160,46 @@ class SoundSystem {
     }
   }
 
+  // A tone that goes on until it is stopped, its pitch and loudness following `set` (an engine follows its speed):
+  // at 0 it is `baseHz` and quiet, at 1 `topHz` and `volume`. A second tone `beatHz` above the first makes it throb
+  // rather than buzz.
+  hum(wave: OscillatorType, baseHz: number, topHz: number, volume: number, lowpass = 1200, beatHz = 0): ContinuousSound {
+    const audio = this.ready()
+    if (!audio) return { set() {}, stop() {} }
+    const { context, master } = audio
+    const filter = context.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = lowpass
+    const gain = context.createGain()
+    gain.gain.value = 0
+    filter.connect(gain).connect(master)
+    const oscillators = (beatHz > 0 ? [0, beatHz] : [0]).map((offset) => {
+      const oscillator = context.createOscillator()
+      oscillator.type = wave
+      oscillator.frequency.value = baseHz + offset
+      oscillator.connect(filter)
+      oscillator.start()
+      return { oscillator, offset }
+    })
+    let stopped = false
+    return {
+      set(level) {
+        if (stopped) return
+        const clamped = Math.min(1, Math.max(0, level))
+        for (const { oscillator, offset } of oscillators) {
+          oscillator.frequency.setTargetAtTime(baseHz + (topHz - baseHz) * clamped + offset, context.currentTime, 0.08)
+        }
+        gain.gain.setTargetAtTime(volume * (0.4 + 0.6 * clamped), context.currentTime, 0.08)
+      },
+      stop() {
+        if (stopped) return
+        stopped = true
+        gain.gain.setTargetAtTime(0, context.currentTime, 0.04)
+        for (const { oscillator } of oscillators) oscillator.stop(context.currentTime + 0.3)
+      },
+    }
+  }
+
   // The audio, made the first time it is wanted, or undefined if the page cannot (yet) make sound or is muted.
   // `unlocking` is true inside a click or key press, which is what lets a browser start it.
   private ready(unlocking = false): Audio | undefined {
@@ -341,6 +381,287 @@ export const sfx = {
   matchLost() {
     sound.tone({ frequency: 440, wave: 'triangle', ms: 160, volume: 0.22 })
     sound.tone({ frequency: 330, wave: 'triangle', ms: 380, volume: 0.22, delayMs: 150 })
+  },
+
+  // ---------------------------------------------------------------- Tower Stack
+
+  // A block lands squarely on the one below: a wooden knock.
+  stackPlace() {
+    sound.tone({ frequency: 150, to: 95, ms: 130, volume: 0.4 })
+    sound.noise({ filter: 'lowpass', frequency: 700, ms: 45, volume: 0.2 })
+  },
+  // Some of it hangs over and is sliced off: a chop as well as the knock.
+  stackCut() {
+    sound.tone({ frequency: 150, to: 95, ms: 130, volume: 0.35 })
+    sound.noise({ filter: 'bandpass', frequency: 3200, to: 900, q: 1.4, ms: 150, volume: 0.28 })
+  },
+  // Dead on: a chime, a step higher for each perfect one in a row.
+  stackPerfect(streak = 1) {
+    const steps = [0, 2, 4, 5, 7, 9, 11, 12]
+    const frequency = 784 * 2 ** (steps[Math.min(steps.length - 1, Math.max(0, streak - 1))] / 12)
+    sound.tone({ frequency, wave: 'triangle', ms: 260, volume: 0.25 })
+    sound.tone({ frequency: frequency * 2, ms: 200, volume: 0.08 })
+  },
+  // It missed the tower altogether and falls.
+  stackTopple() {
+    sound.tone({ frequency: 330, to: 60, wave: 'sawtooth', ms: 700, volume: 0.2, lowpass: 900 })
+    sound.noise({ filter: 'lowpass', frequency: 600, to: 120, ms: 500, volume: 0.2, delayMs: 200 })
+  },
+
+  // ---------------------------------------------------------------- Robot Rumble
+
+  // A jab is thrown: a short swish.
+  jab() {
+    sound.noise({ filter: 'bandpass', frequency: 2400, to: 900, q: 1.5, ms: 90, volume: 0.2 })
+  },
+  // An uppercut winds up and swings: a longer rising swoosh.
+  uppercut() {
+    sound.noise({ filter: 'bandpass', frequency: 500, to: 2600, q: 1.2, ms: 260, volume: 0.25 })
+    sound.tone({ frequency: 110, to: 260, wave: 'triangle', ms: 260, volume: 0.15 })
+  },
+  // A punch lands on metal: a clang.
+  punchHit() {
+    sound.tone({ frequency: 310, wave: 'square', ms: 140, volume: 0.22, lowpass: 2200 })
+    sound.tone({ frequency: 930, wave: 'triangle', ms: 260, volume: 0.15 })
+    sound.noise({ filter: 'bandpass', frequency: 3000, ms: 70, volume: 0.25 })
+  },
+  // A punch hits a guard: a dull clank.
+  punchBlocked() {
+    sound.tone({ frequency: 190, wave: 'square', ms: 90, volume: 0.18, lowpass: 900 })
+    sound.noise({ filter: 'lowpass', frequency: 1200, ms: 50, volume: 0.2 })
+  },
+  // A jab into a block leaves the jabber dazed: a wobbling whistle down.
+  dazed() {
+    sound.tone({ frequency: 1300, to: 520, wave: 'triangle', ms: 700, volume: 0.14, vibrato: { rate: 9, depth: 90 } })
+  },
+  // A robot is knocked out: it powers down.
+  powerDown() {
+    sound.tone({ frequency: 620, to: 70, wave: 'sawtooth', ms: 900, volume: 0.22, lowpass: 1500 })
+    sound.noise({ filter: 'bandpass', frequency: 2500, to: 300, ms: 400, volume: 0.15 })
+  },
+
+  // ---------------------------------------------------------------- Ring Out
+
+  // An aim is locked in: a click.
+  aimLock() {
+    sound.tone({ frequency: 1250, wave: 'triangle', ms: 45, volume: 0.2 })
+    sound.tone({ frequency: 1650, wave: 'triangle', ms: 60, volume: 0.15, delayMs: 50 })
+  },
+  // Everyone launches: a whoosh.
+  launch() {
+    sound.noise({ filter: 'bandpass', frequency: 450, to: 2300, q: 1.1, ms: 320, volume: 0.3 })
+  },
+  // Two players knock together: a thump, louder for a harder knock (0 to 1).
+  bump(force = 0.6) {
+    const level = Math.min(1, Math.max(0.15, force))
+    sound.tone({ frequency: 170, to: 105, ms: 90, volume: 0.45 * level })
+    sound.noise({ filter: 'lowpass', frequency: 1000, ms: 40, volume: 0.25 * level })
+  },
+  // The platform shrinks: a rumble.
+  shrink() {
+    sound.noise({ filter: 'lowpass', frequency: 320, to: 110, ms: 750, volume: 0.3 })
+    sound.tone({ frequency: 70, to: 52, wave: 'sawtooth', ms: 700, volume: 0.12, lowpass: 280 })
+  },
+
+  // ---------------------------------------------------------------- Dodge Run
+
+  // A jump: a springy boing.
+  jump() {
+    sound.tone({ frequency: 300, to: 720, wave: 'square', ms: 150, volume: 0.13, lowpass: 1800 })
+  },
+  // Ducking: a low swish.
+  duck() {
+    sound.noise({ filter: 'bandpass', frequency: 1300, to: 450, q: 1.3, ms: 100, volume: 0.15 })
+  },
+  // Running into something.
+  crash() {
+    sound.tone({ frequency: 190, to: 50, wave: 'sawtooth', ms: 420, volume: 0.25, lowpass: 800 })
+    sound.noise({ filter: 'lowpass', frequency: 1600, to: 200, ms: 320, volume: 0.3 })
+  },
+  // Another milestone of distance.
+  milestone() {
+    sound.tone({ frequency: 988, wave: 'square', ms: 80, volume: 0.1, lowpass: 3000 })
+    sound.tone({ frequency: 1319, wave: 'square', ms: 160, volume: 0.1, lowpass: 3000, delayMs: 90 })
+  },
+
+  // ---------------------------------------------------------------- Duck Shoot
+
+  // A shot: a crack and a boom.
+  gunshot() {
+    sound.noise({ filter: 'lowpass', frequency: 3500, to: 280, ms: 230, volume: 0.42 })
+    sound.tone({ frequency: 115, to: 45, ms: 170, volume: 0.4 })
+  },
+  // Someone else's shot: further off.
+  otherGunshot() {
+    sound.noise({ filter: 'lowpass', frequency: 1800, to: 250, ms: 180, volume: 0.12 })
+  },
+  // The page's player hits a duck: a quack, then another.
+  quack() {
+    for (const delayMs of [0, 140]) {
+      sound.tone({ frequency: 620, to: 400, wave: 'sawtooth', ms: 120, volume: 0.22, lowpass: 1500, delayMs, vibrato: { rate: 30, depth: 25 } })
+    }
+  },
+  // Someone else hits one: a single quieter quack.
+  otherQuack() {
+    sound.tone({ frequency: 560, to: 380, wave: 'sawtooth', ms: 110, volume: 0.09, lowpass: 1300, vibrato: { rate: 30, depth: 20 } })
+  },
+
+  // ---------------------------------------------------------------- Tank Battle
+
+  // The page's player fires: a cannon.
+  cannon() {
+    sound.noise({ filter: 'lowpass', frequency: 1300, to: 150, ms: 320, volume: 0.4 })
+    sound.tone({ frequency: 95, to: 40, ms: 260, volume: 0.45 })
+  },
+  // Someone else fires: further off.
+  otherCannon() {
+    sound.noise({ filter: 'lowpass', frequency: 900, to: 150, ms: 240, volume: 0.13 })
+  },
+  // A shell bounces off a wall.
+  ricochet() {
+    sound.tone({ frequency: 2500, to: 1300, wave: 'triangle', ms: 90, volume: 0.08 })
+  },
+  // A tank is hit: a clang on armour.
+  armorHit() {
+    sound.tone({ frequency: 250, wave: 'square', ms: 180, volume: 0.2, lowpass: 1800 })
+    sound.tone({ frequency: 760, wave: 'triangle', ms: 280, volume: 0.13 })
+    sound.noise({ filter: 'bandpass', frequency: 1900, ms: 90, volume: 0.25 })
+  },
+  // A tank is destroyed.
+  explosion() {
+    sound.noise({ filter: 'lowpass', frequency: 2200, to: 80, ms: 950, volume: 0.5 })
+    sound.tone({ frequency: 75, to: 30, ms: 750, volume: 0.4 })
+  },
+
+  // ---------------------------------------------------------------- Chaos Circuit
+
+  // The page's player's engine: set it to how fast the car is going (0 to 1). A low, muffled throb, well under
+  // everything else.
+  engine(): ContinuousSound {
+    return sound.hum('sawtooth', 45, 125, 0.028, 360, 3)
+  },
+  // Cars crash together.
+  crunch() {
+    sound.noise({ filter: 'bandpass', frequency: 900, to: 280, q: 1, ms: 220, volume: 0.35 })
+    sound.tone({ frequency: 125, to: 70, wave: 'square', ms: 160, volume: 0.18, lowpass: 700 })
+  },
+  // A car hits the barrier.
+  barrier() {
+    sound.tone({ frequency: 105, to: 60, ms: 130, volume: 0.32 })
+    sound.noise({ filter: 'lowpass', frequency: 750, ms: 90, volume: 0.22 })
+  },
+  // A lap done.
+  lap() {
+    sound.tone({ frequency: 784, wave: 'triangle', ms: 120, volume: 0.22 })
+    sound.tone({ frequency: 1047, wave: 'triangle', ms: 240, volume: 0.22, delayMs: 110 })
+  },
+  // The last lap starts: a bell, twice.
+  finalLap() {
+    for (const delayMs of [0, 260]) {
+      sound.tone({ frequency: 1047, ms: 500, volume: 0.2, delayMs })
+      sound.tone({ frequency: 1568, ms: 400, volume: 0.1, delayMs })
+    }
+  },
+
+  // ---------------------------------------------------------------- Color Clash
+
+  // A right answer.
+  correct() {
+    sound.tone({ frequency: 880, to: 1175, wave: 'triangle', ms: 80, volume: 0.18 })
+  },
+  // A wrong one: a short buzz.
+  wrong() {
+    sound.tone({ frequency: 170, wave: 'square', ms: 200, volume: 0.16, lowpass: 900 })
+  },
+
+  // ---------------------------------------------------------------- Quick Draw
+
+  // A gust of desert wind as each round of a duel starts.
+  wind() {
+    sound.noise({ filter: 'bandpass', frequency: 380, to: 650, q: 0.8, ms: 1_600, volume: 0.07 })
+  },
+  // DRAW: a bell.
+  drawBell() {
+    sound.tone({ frequency: 1_568, wave: 'triangle', ms: 700, volume: 0.25 })
+    sound.tone({ frequency: 3_136, ms: 400, volume: 0.05 })
+  },
+  // The wait for DRAW: a heartbeat, thump-thump.
+  heartbeat() {
+    sound.tone({ frequency: 62, to: 44, ms: 110, volume: 0.4 })
+    sound.tone({ frequency: 58, to: 42, ms: 110, volume: 0.28, delayMs: 170 })
+  },
+
+  // ---------------------------------------------------------------- Color Mixer
+
+  // A slider moved: a faint tick.
+  slide() {
+    sound.tone({ frequency: 2300, wave: 'triangle', ms: 18, volume: 0.04 })
+  },
+
+  // ---------------------------------------------------------------- Hammer Throw
+
+  // The hammer comes round once: a whoosh, higher and louder the faster it goes (0 to 1).
+  swish(speed = 0.5) {
+    const level = Math.min(1, Math.max(0, speed))
+    sound.noise({
+      filter: 'bandpass',
+      frequency: 380 + level * 700,
+      to: 900 + level * 1_900,
+      q: 2.2,
+      ms: 220 - level * 120,
+      volume: 0.05 + level * 0.2,
+    })
+  },
+  // Letting go: the hammer flies off.
+  release() {
+    sound.noise({ filter: 'bandpass', frequency: 2_200, to: 500, q: 1.6, ms: 420, volume: 0.22 })
+  },
+  // The hammer lands.
+  thud() {
+    sound.tone({ frequency: 95, to: 55, ms: 180, volume: 0.32 })
+    sound.noise({ filter: 'lowpass', frequency: 380, to: 150, ms: 160, volume: 0.18 })
+  },
+  // A foul: a soft "aww".
+  foul() {
+    sound.tone({ frequency: 392, to: 370, wave: 'triangle', ms: 220, volume: 0.16 })
+    sound.tone({ frequency: 330, to: 294, wave: 'triangle', ms: 420, volume: 0.16, delayMs: 200 })
+  },
+  // A great throw: applause, a crowd of claps that swells and dies away.
+  applause() {
+    for (let clap = 0; clap < 46; clap += 1) {
+      const delayMs = Math.random() ** 1.6 * 1_500
+      sound.noise({
+        filter: 'bandpass',
+        frequency: 1_300 + Math.random() * 1_800,
+        q: 1.2,
+        ms: 28 + Math.random() * 18,
+        volume: 0.05 + Math.random() * 0.07 * (1 - delayMs / 1_700),
+        delayMs,
+      })
+    }
+  },
+
+  // ---------------------------------------------------------------- Echo Sequence
+
+  // A pad lights: each of the nine has its own note, up a pentatonic scale from G3, soft and round.
+  pad(index = 0) {
+    const notes = [196, 220, 262, 294, 330, 392, 440, 523, 587]
+    const frequency = notes[((index % notes.length) + notes.length) % notes.length]
+    sound.tone({ frequency, ms: 420, volume: 0.3, attackMs: 18 })
+    sound.tone({ frequency, wave: 'triangle', ms: 360, volume: 0.08, attackMs: 18, lowpass: 900 })
+  },
+
+  // ---------------------------------------------------------------- Tug of War
+
+  // A pull on the rope: a short creak.
+  tug() {
+    sound.noise({ filter: 'bandpass', frequency: 320, to: 190, q: 2.2, ms: 70, volume: 0.12 })
+    sound.tone({ frequency: 140, to: 110, wave: 'triangle', ms: 60, volume: 0.07 })
+  },
+  // Someone is pulled into the mud.
+  splash() {
+    sound.noise({ filter: 'lowpass', frequency: 1_800, to: 300, ms: 520, volume: 0.3 })
+    sound.noise({ filter: 'bandpass', frequency: 650, q: 1.4, ms: 260, volume: 0.15, delayMs: 60 })
   },
 
   // ---------------------------------------------------------------- the party

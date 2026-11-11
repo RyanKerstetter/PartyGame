@@ -14,8 +14,8 @@ type Phase = 'waiting' | 'countdown' | 'go' | 'pressed' | 'missed' | 'revealed'
 
 // Split Second on the page. The page times its own player: from the frame GO was shown on to the moment of the press
 // (the event's own time stamp, not when the page got round to it), so the server's distance does not count.
-// Sounds: the countdown, GO, the press, and a buzzer if it is too late. Others' presses make none, so nobody can time
-// theirs by ear from someone else's.
+// Sounds: the countdown, GO, the press, and a buzzer if it is too late. Nothing shows or sounds when anyone else
+// presses (the server does not say), so nobody can time theirs from someone else's.
 export default defineClientMinigame(exactTime, (ctx) => {
   const strip = createPlayerStrip(ctx.players, ctx.colorOf, ctx.me.id)
   const targetLine = element('p', 'xt-target', 'Get ready…')
@@ -44,7 +44,6 @@ export default defineClientMinigame(exactTime, (ctx) => {
     big.textContent = 'Locked in!'
     big.className = 'xt-big'
     button.disabled = true
-    strip.mark(ctx.me.id, '✓')
   }
 
   // The press is when the button went down, not when it came back up.
@@ -130,9 +129,6 @@ export default defineClientMinigame(exactTime, (ctx) => {
           goTime = performance.now() + message.data.countdownMs
           timeoutMs = message.data.timeoutMs
           phase = 'countdown'
-          return
-        case 'pressed':
-          strip.mark(message.data.playerId, '✓')
           return
         case 'reveal':
           showReveal(message.data.targetMs, message.data.presses)

@@ -1,14 +1,50 @@
 import type { MinigameInfo, Protocol } from '../minigame.js'
+import { chaosCircuit } from './chaos-circuit.js'
 import { circleDraw } from './circle-draw.js'
+import { coinRecall } from './coin-recall.js'
 import { coinRush } from './coin-rush.js'
+import { colorClash } from './color-clash.js'
+import { colorMixer } from './color-mixer.js'
 import { crumble } from './crumble.js'
-import { slingshot } from './slingshot.js'
+import { dodgeRun } from './dodge-run.js'
+import { duckShoot } from './duck-shoot.js'
+import { echoSequence } from './echo-sequence.js'
+import { estimation } from './estimation.js'
 import { exactTime } from './exact-time.js'
+import { hammerThrow } from './hammer-throw.js'
+import { quickDraw } from './quick-draw.js'
+import { ringOut } from './ring-out.js'
+import { robotRumble } from './robot-rumble.js'
+import { slingshot } from './slingshot.js'
+import { stack } from './stack.js'
+import { tanks } from './tanks.js'
+import { tugOfWar } from './tug-of-war.js'
 
 // Every minigame there is, in the order the picker shows them. A new one is added here, and its server half to
 // apps/server/src/minigames/index.ts and its page half to apps/client/src/minigames/index.ts (a test checks that all
 // three lists agree).
-export const MINIGAMES: readonly MinigameInfo<Protocol>[] = [exactTime, circleDraw, coinRush, crumble, slingshot]
+export const MINIGAMES: readonly MinigameInfo<Protocol>[] = [
+  exactTime,
+  quickDraw,
+  circleDraw,
+  estimation,
+  colorMixer,
+  coinRush,
+  crumble,
+  slingshot,
+  robotRumble,
+  tugOfWar,
+  stack,
+  ringOut,
+  dodgeRun,
+  duckShoot,
+  tanks,
+  chaosCircuit,
+  colorClash,
+  echoSequence,
+  hammerThrow,
+  coinRecall,
+]
 
 const byId = new Map(MINIGAMES.map((minigame) => [minigame.id, minigame]))
 

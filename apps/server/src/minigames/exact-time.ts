@@ -41,7 +41,6 @@ export default defineServerMinigame(exactTime, (ctx) => {
       const latest = latestPossibleMs(ctx.now() - roundSentAt)
       if (latest < 0) return
       presses.set(playerId, Math.min(message.data.elapsedMs, latest))
-      ctx.broadcast('pressed', { playerId })
       if (everyonePressed()) reveal()
     },
     playerLeft() {

@@ -1,18 +1,20 @@
 import { champion, currentRound, isBye, type Bracket } from '../../../../packages/shared/src/bracket.ts'
 import {
   advancePuck,
-  bandX,
-  clampToPull,
+  bandY,
+  clampToSide,
   launchVelocity,
   puckCounts,
   pullDepth,
+  shotStray,
   sideOf,
   SLING_BRACKET_MS,
-  SLING_GAP_BOTTOM,
-  SLING_GAP_TOP,
+  SLING_GAP_LEFT,
+  SLING_GAP_RIGHT,
   SLING_HEIGHT,
   SLING_MIDDLE,
   SLING_PUCK_RADIUS,
+  SLING_PUCKS_PER_SIDE,
   SLING_WALL,
   SLING_WIDTH,
   slingshot,
@@ -45,12 +47,16 @@ const TABLE = '#c49464'
 const CUSHION = '#5b3a1f'
 const BAND = '#262626'
 const PUCK = '#f4ead5'
-const PUCK_EDGE = '#7a5a36'
+const PUCK_EDGE = '#2b1d10'
+// Each half of the table is tinted this much with its player's colour.
+const TINT = 0.22
 
-// Slingshot on the page. During a round it shows the player's own match (their side always on the left), or the one
-// they choose to watch; between rounds, the bracket. Its own pull is the page's: the held puck is drawn where the
-// pointer has it, and a shot flies from the moment it is let go. Every other puck is drawn where it is now, moved on
-// from the newest snapshot, with any difference a newer one makes eased in.
+// Slingshot on the page. During a round it shows the player's own match (the table turned so their side is at the
+// bottom), or the one they choose to watch; between rounds, the bracket. Each half of the table is in its player's
+// colour, and so are the pucks that started on it, wherever they go. Its own drag is the page's: a puck taken hold of
+// moves with the pointer from where it was, and once it is dragged back past the band, the band stretches round it;
+// let go there, it shoots, and flies from that moment. Every other puck is drawn where it is now, moved on from the
+// newest snapshot, with any difference a newer one makes eased in.
 // Sounds: a bracket, the countdown and GO, taking hold, the band's twang, a puck going through either way, and the
 // end of the player's match.
 export default defineClientMinigame(slingshot, (ctx) => {
@@ -73,7 +79,8 @@ export default defineClientMinigame(slingshot, (ctx) => {
   // The match this page watches, when its player is not in one.
   let watching: number | undefined
   let grabs = 0
-  let holding: { grab: number; puck: number; x: number; y: number } | undefined
+  // The puck the page's player is dragging, and where on it they took hold (so it does not jump to the pointer).
+  let holding: { grab: number; puck: number; x: number; y: number; offsetX: number; offsetY: number } | undefined
   let shot: { grab: number; puck: number; from: Puck; at: number } | undefined
   let base: Timed<State> | undefined
   let baseSlot: number | undefined
@@ -126,9 +133,10 @@ export default defineClientMinigame(slingshot, (ctx) => {
 
   // ---------------------------------------------------------------- the pointer
 
-  const pointerOnTable = (event: PointerEvent, mirrored: boolean): { x: number; y: number } => {
+  // Where on the table a pointer is, for a page that shows it turned round (its player is at the top) or not.
+  const pointerOnTable = (event: PointerEvent, turned: boolean): { x: number; y: number } => {
     const [x, y] = board.toBoard(event.clientX, event.clientY)
-    return { x: mirrored ? SLING_WIDTH - x : x, y }
+    return turned ? { x: SLING_WIDTH - x, y: SLING_HEIGHT - y } : { x, y }
   }
 
   board.canvas.addEventListener('pointerdown', (event) => {
@@ -142,7 +150,7 @@ export default defineClientMinigame(slingshot, (ctx) => {
     let nearestDistance = REACH
     drawn.forEach((puck, index) => {
       const distance = Math.hypot(puck.x - at.x, puck.y - at.y)
-      if (sideOf(puck.x) !== mine.side || index === theirs || distance > nearestDistance) return
+      if (sideOf(puck.y) !== mine.side || index === theirs || distance > nearestDistance) return
       nearest = index
       nearestDistance = distance
     })
@@ -152,7 +160,8 @@ export default defineClientMinigame(slingshot, (ctx) => {
     grabs += 1
     if (shot?.puck === nearest) shot = undefined
     corrections.get(nearest)?.reset()
-    holding = { grab: grabs, puck: nearest, ...clampToPull(mine.side, at.x, at.y) }
+    const puck = clampToSide(mine.side, drawn[nearest].x, drawn[nearest].y)
+    holding = { grab: grabs, puck: nearest, ...puck, offsetX: puck.x - at.x, offsetY: puck.y - at.y }
     ctx.send('hold', { grab: holding.grab, puck: holding.puck, x: holding.x, y: holding.y })
     sfx.grab()
   })
@@ -161,7 +170,7 @@ export default defineClientMinigame(slingshot, (ctx) => {
     const mine = myMatch()
     if (!holding || !mine) return
     const at = pointerOnTable(event, mine.side === 1)
-    Object.assign(holding, clampToPull(mine.side, at.x, at.y))
+    Object.assign(holding, clampToSide(mine.side, at.x + holding.offsetX, at.y + holding.offsetY))
   })
 
   const letGo = (): void => {
@@ -173,7 +182,9 @@ export default defineClientMinigame(slingshot, (ctx) => {
     const now = ctx.serverNow()
     const { grab, puck, x, y } = holding
     ctx.send('shoot', { grab, puck, x, y, at: Math.max(0, Math.round(runTime(now) ?? 0)) })
-    const velocity = launchVelocity(mine.side, x, y)
+    // It strays the way the server will make it (the same seed and grab give the same stray).
+    const seed = snapshots.newest?.state.matches.find((each) => each.slot === mine.slot)?.seed
+    const velocity = launchVelocity(mine.side, x, y, seed === undefined ? undefined : shotStray(seed, mine.side, grab))
     shot = { grab, puck, from: { x, y, ...velocity }, at: now }
     holding = undefined
     if (velocity.vx !== 0 || velocity.vy !== 0) sfx.twang()
@@ -221,55 +232,61 @@ export default defineClientMinigame(slingshot, (ctx) => {
 
   // ---------------------------------------------------------------- drawing
 
+  // A band straight across, between its posts, or stretched round the back of a puck pulled behind it.
   const drawBand = (context: CanvasRenderingContext2D, side: Side, puck: Puck | undefined): void => {
-    const x = bandX(side)
+    const y = bandY(side)
     context.strokeStyle = BAND
     context.lineWidth = 3
     context.beginPath()
-    context.moveTo(x, 0)
-    if (puck && pullDepth(side, puck.x) > 0) {
-      // Round the back of the held puck.
-      const back = side === 0 ? -1 : 1
-      context.lineTo(puck.x + back * SLING_PUCK_RADIUS, puck.y - SLING_PUCK_RADIUS * 0.6)
-      context.lineTo(puck.x + back * SLING_PUCK_RADIUS, puck.y + SLING_PUCK_RADIUS * 0.6)
+    context.moveTo(0, y)
+    if (puck && pullDepth(side, puck.y) > 0) {
+      const back = side === 0 ? 1 : -1
+      context.lineTo(puck.x - SLING_PUCK_RADIUS * 0.6, puck.y + back * SLING_PUCK_RADIUS)
+      context.lineTo(puck.x + SLING_PUCK_RADIUS * 0.6, puck.y + back * SLING_PUCK_RADIUS)
     }
-    context.lineTo(x, SLING_HEIGHT)
+    context.lineTo(SLING_WIDTH, y)
     context.stroke()
+    context.fillStyle = CUSHION
+    for (const x of [7, SLING_WIDTH - 7]) {
+      context.beginPath()
+      context.arc(x, y, 6, 0, Math.PI * 2)
+      context.fill()
+    }
   }
 
-  const drawTable = (context: CanvasRenderingContext2D): void => {
+  // The table, each half tinted with its player's colour, and the middle wall with its gap.
+  const drawTable = (context: CanvasRenderingContext2D, colors: readonly (string | undefined)[]): void => {
     context.fillStyle = TABLE
     context.fillRect(0, 0, SLING_WIDTH, SLING_HEIGHT)
+    for (const side of [0, 1] as const) {
+      const color = colors[side]
+      if (!color) continue
+      context.fillStyle = color
+      context.globalAlpha = TINT
+      context.fillRect(0, side === 0 ? SLING_MIDDLE : 0, SLING_WIDTH, SLING_MIDDLE)
+      context.globalAlpha = 1
+    }
     context.strokeStyle = CUSHION
     context.lineWidth = 8
     context.strokeRect(4, 4, SLING_WIDTH - 8, SLING_HEIGHT - 8)
     context.fillStyle = CUSHION
-    context.fillRect(SLING_MIDDLE - SLING_WALL / 2, 0, SLING_WALL, SLING_GAP_TOP)
-    context.fillRect(SLING_MIDDLE - SLING_WALL / 2, SLING_GAP_BOTTOM, SLING_WALL, SLING_HEIGHT - SLING_GAP_BOTTOM)
+    context.fillRect(0, SLING_MIDDLE - SLING_WALL / 2, SLING_GAP_LEFT, SLING_WALL)
+    context.fillRect(SLING_GAP_RIGHT, SLING_MIDDLE - SLING_WALL / 2, SLING_WIDTH - SLING_GAP_RIGHT, SLING_WALL)
   }
 
-  const drawPuck = (context: CanvasRenderingContext2D, puck: Puck, held: boolean): void => {
-    context.fillStyle = PUCK
+  const drawPuck = (context: CanvasRenderingContext2D, puck: Puck, color: string, held: boolean): void => {
+    context.fillStyle = color
     context.strokeStyle = held ? '#ffffff' : PUCK_EDGE
     context.lineWidth = held ? 4 : 2
     context.beginPath()
     context.arc(puck.x, puck.y, SLING_PUCK_RADIUS, 0, Math.PI * 2)
     context.fill()
     context.stroke()
-  }
-
-  // Where a shot from the held puck would go: a dotted line, longer for a harder shot.
-  const drawAim = (context: CanvasRenderingContext2D, side: Side, puck: Puck): void => {
-    const { vx, vy } = launchVelocity(side, puck.x, puck.y)
-    if (vx === 0 && vy === 0) return
-    context.strokeStyle = 'rgb(255 255 255 / 70%)'
+    context.strokeStyle = 'rgb(255 255 255 / 35%)'
     context.lineWidth = 2
-    context.setLineDash([6, 8])
     context.beginPath()
-    context.moveTo(puck.x, puck.y)
-    context.lineTo(puck.x + vx * 0.15, puck.y + vy * 0.15)
+    context.arc(puck.x, puck.y, SLING_PUCK_RADIUS * 0.55, 0, Math.PI * 2)
     context.stroke()
-    context.setLineDash([])
   }
 
   // The countdown, GO, and who won, across the middle of the table.
@@ -307,7 +324,9 @@ export default defineClientMinigame(slingshot, (ctx) => {
     const newest = snapshots.newest
     const match = newest && slot !== undefined ? newest.state.matches.find((each) => each.slot === slot) : undefined
     const mySide = mine && mine.slot === slot ? mine.side : undefined
-    const mirrored = mySide === 1
+    const turned = mySide === 1
+    const players = news && slot !== undefined ? currentRound(news.bracket)?.slots[slot]?.players ?? [] : []
+    const colors = [0, 1].map((side) => (players[side] ? ctx.colorOf(players[side]!) : undefined))
 
     // Every puck where the server has it now, with what a newer snapshot changed eased in (but not the page's own,
     // held or just shot: those are where the page says).
@@ -387,34 +406,28 @@ export default defineClientMinigame(slingshot, (ctx) => {
     }
     for (const button of tabs.querySelectorAll('button')) button.classList.toggle('is-active', button.dataset.slot === String(slot))
 
-    // The table, the bands and the pucks (mirrored for the player on the right, so theirs is the left), then words.
+    // The table, the bands and the pucks (turned round for the player at the top, so theirs is at the bottom), then
+    // words.
     const context = board.begin()
     context.save()
-    if (mirrored) {
-      context.translate(SLING_WIDTH, 0)
-      context.scale(-1, 1)
+    if (turned) {
+      context.translate(SLING_WIDTH, SLING_HEIGHT)
+      context.scale(-1, -1)
     }
-    drawTable(context)
+    drawTable(context, colors)
     for (const side of [0, 1] as const) {
       const heldIndex = side === mySide ? holding?.puck : match?.held[side]
       drawBand(context, side, heldIndex !== undefined && heldIndex >= 0 ? drawn[heldIndex] : undefined)
     }
-    if (holding && mySide !== undefined) drawAim(context, mySide, drawn[holding.puck])
-    drawn.forEach((puck, index) => drawPuck(context, puck, index === holding?.puck || (match?.held.includes(index) ?? false)))
+    // A puck keeps the colour of the side it started on, wherever it goes.
+    drawn.forEach((puck, index) => {
+      const startedOn = index < SLING_PUCKS_PER_SIDE ? 0 : 1
+      drawPuck(context, puck, colors[startedOn] ?? PUCK, index === holding?.puck || (match?.held.includes(index) ?? false))
+    })
     context.restore()
 
     if (match && news && slot !== undefined) {
-      const players = currentRound(news.bracket)?.slots[slot]?.players ?? []
-      const shownCounts = puckCounts(drawn)
-      context.font = '700 18px system-ui, sans-serif'
       context.textAlign = 'center'
-      for (const side of [0, 1] as const) {
-        const playerId = players[side]
-        if (!playerId) continue
-        const left = (side === 0) !== mirrored
-        context.fillStyle = ctx.colorOf(playerId)
-        context.fillText(`${nameOf(playerId)}: ${shownCounts[side]}`, left ? SLING_WIDTH / 4 : (SLING_WIDTH * 3) / 4, 30)
-      }
       const big = bigText(run, match)
       if (big) {
         context.font = '800 64px system-ui, sans-serif'

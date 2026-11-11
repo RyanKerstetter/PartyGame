@@ -8,6 +8,8 @@ import { defineMinigame, delivery, message, rankStandings, type Standing } from 
 // Each page times its own player, from when it showed GO to the press, so how far a player is from the server does
 // not count. The server only checks that a time could be true: no one can have waited longer than the server has
 // since it sent the round (see `latestPossibleMs`).
+//
+// Nobody is told when anyone else presses until the reveal: hearing that someone has would be a clue to the time.
 
 export const EXACT_TIME_COUNTDOWN_MS = 3_000
 // The target is a whole number of hundredths, from this to that.
@@ -38,8 +40,6 @@ export const exactTime = defineMinigame({
         // How long after GO the page stops waiting for its player.
         timeoutMs: z.number().int().positive(),
       }), delivery.reliable),
-      // Someone pressed (not when: that is for the reveal).
-      pressed: message(z.object({ playerId: z.string() }), delivery.reliable),
       reveal: message(z.object({
         targetMs: z.number().int().positive(),
         presses: z.array(z.object({ playerId: z.string(), elapsedMs: z.number().nullable() })),

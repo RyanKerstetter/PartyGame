@@ -8,7 +8,7 @@ import {
 } from '../../../../packages/shared/src/bracket.js'
 import {
   advancePuck,
-  clampToPull,
+  clampToSide,
   launchVelocity,
   puckCounts,
   sideOf,
@@ -19,6 +19,7 @@ import {
   SLING_MAX_CATCH_UP_MS,
   SLING_OVERTIME_MS,
   SLING_RESULT_MS,
+  shotStray,
   slingshot,
   startingPucks,
   stepPucks,
@@ -42,6 +43,8 @@ type Match = {
   // Since when each side has had no pucks on it.
   clearSince: [number | null, number | null]
   overtime: boolean
+  // What its shots' strays are worked out from.
+  seed: number
   winner: string | null
 }
 
@@ -96,6 +99,7 @@ export default defineServerMinigame(slingshot, (ctx) => {
         clearSince: [null, null],
         overtime: false,
         winner: null,
+        seed: Math.floor(ctx.random() * 2 ** 31),
       }
       matches.push(match)
       // Someone who has left loses without playing (if both have, it does not matter who "wins").
@@ -154,11 +158,11 @@ export default defineServerMinigame(slingshot, (ctx) => {
   const mayHold = (match: Match, side: Side, puck: number): boolean => {
     const target = match.pucks[puck]
     const other = match.held[side === 0 ? 1 : 0]
-    return target !== undefined && other?.puck !== puck && sideOf(target.x) === side
+    return target !== undefined && other?.puck !== puck && sideOf(target.y) === side
   }
 
   const holdAt = (match: Match, side: Side, puck: number, x: number, y: number): void => {
-    match.pucks[puck] = { ...clampToPull(side, x, y), vx: 0, vy: 0 }
+    match.pucks[puck] = { ...clampToSide(side, x, y), vx: 0, vy: 0 }
   }
 
   return {
@@ -197,8 +201,8 @@ export default defineServerMinigame(slingshot, (ctx) => {
       match.held[side] = undefined
       match.ended[side] = grab
       if (!allowed) return
-      const at = clampToPull(side, message.data.x, message.data.y)
-      const shot = { ...at, ...launchVelocity(side, at.x, at.y) }
+      const at = clampToSide(side, message.data.x, message.data.y)
+      const shot = { ...at, ...launchVelocity(side, at.x, at.y, shotStray(match.seed, side, grab)) }
       // It was let go of a little while ago on the page, which has been flying it since: catch up with it.
       const late = Math.min(SLING_MAX_CATCH_UP_MS, Math.max(0, ctx.now() - message.data.at))
       match.pucks[puck] = advancePuck(shot, late)
@@ -233,6 +237,7 @@ export default defineServerMinigame(slingshot, (ctx) => {
           held: [match.held[0]?.puck ?? -1, match.held[1]?.puck ?? -1] as [number, number],
           ended: match.ended,
           overtime: match.overtime,
+          seed: match.seed,
           winner: match.winner,
         })),
       }
