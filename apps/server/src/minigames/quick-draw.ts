@@ -10,9 +10,9 @@ import {
   isFalseStart,
   pickWait,
   QUICK_DRAW_BRACKET_MS,
-  QUICK_DRAW_GRACE_MS,
   QUICK_DRAW_INTRO_MS,
   QUICK_DRAW_MAX_ROUNDS,
+  QUICK_DRAW_MAX_RTT_MS,
   QUICK_DRAW_PRESS_MS,
   QUICK_DRAW_READY_MS,
   QUICK_DRAW_RESULT_MS,
@@ -20,6 +20,7 @@ import {
   QUICK_DRAW_WINS,
   quickDraw,
   roundWinner,
+  shotDeadlineMs,
   type Shot,
 } from '../../../../packages/shared/src/minigames/quick-draw.js'
 import { defineServerMinigame } from '../minigame.js'
@@ -34,6 +35,8 @@ type Duel = {
   waitMs: number
   sentAt: number
   shots: Map<string, Omit<Shot, 'playerId'>>
+  // How long each player's page took to answer the round (there and back), once it has.
+  rtts: Map<string, number>
   open: boolean
   // Whether the round is about to be decided (someone has fired).
   deciding: boolean
@@ -112,6 +115,7 @@ export default defineServerMinigame(quickDraw, (ctx) => {
     duel.waitMs = pickWait(ctx.random)
     duel.sentAt = ctx.now()
     duel.shots = new Map()
+    duel.rtts = new Map()
     duel.open = true
     duel.deciding = false
     ctx.broadcast('duel', {
@@ -122,7 +126,11 @@ export default defineServerMinigame(quickDraw, (ctx) => {
       pressMs: QUICK_DRAW_PRESS_MS,
       score: duel.score,
     })
-    duel.cancel = ctx.after(QUICK_DRAW_READY_MS + duel.waitMs + QUICK_DRAW_PRESS_MS + QUICK_DRAW_SLACK_MS * 2, () => resolve(duel))
+    // Nobody firing is decided once the last page could have, however far away it is.
+    duel.cancel = ctx.after(
+      QUICK_DRAW_READY_MS + duel.waitMs + QUICK_DRAW_PRESS_MS + QUICK_DRAW_SLACK_MS * 2 + QUICK_DRAW_MAX_RTT_MS,
+      () => resolve(duel),
+    )
   }
 
   const resolve = (duel: Duel): void => {
@@ -158,6 +166,7 @@ export default defineServerMinigame(quickDraw, (ctx) => {
         waitMs: 0,
         sentAt: 0,
         shots: new Map(),
+        rtts: new Map(),
         open: false,
         deciding: false,
         cancel: () => {},
@@ -181,8 +190,15 @@ export default defineServerMinigame(quickDraw, (ctx) => {
     },
     message(playerId, message) {
       const duel = duels.find((each) => each.winner === null && each.players.includes(playerId))
-      if (!duel || !duel.open || message.type !== 'press' || message.data.round !== duel.round || duel.shots.has(playerId)) return
+      if (!duel || !duel.open || message.data.round !== duel.round) return
       const since = ctx.now() - duel.sentAt
+      if (message.type === 'seen') {
+        // The page had the round the moment it arrived, so the time to hear back is how long a message takes there and
+        // back. The first answer is the one that counts.
+        if (!duel.rtts.has(playerId)) duel.rtts.set(playerId, Math.min(since, QUICK_DRAW_MAX_RTT_MS))
+        return
+      }
+      if (message.type !== 'press' || duel.shots.has(playerId)) return
       const drawAt = QUICK_DRAW_READY_MS + duel.waitMs
       // A shot that reached the server before DRAW could have been shown anywhere is a false start, whatever the page
       // says; and no reaction can be longer than the server has waited since DRAW.
@@ -190,15 +206,22 @@ export default defineServerMinigame(quickDraw, (ctx) => {
       const reactionMs = Math.min(message.data.reactionMs, Math.max(0, since - drawAt + QUICK_DRAW_SLACK_MS))
       const falseStart = tooSoon || isFalseStart(message.data.early, reactionMs)
       duel.shots.set(playerId, { reactionMs: falseStart ? null : Math.round(reactionMs), falseStart })
-      // A false start gives the round away at once. A shot decides it a moment later, in case the other fired sooner
-      // and is only further away.
+      // A false start gives the round away at once, as does the other's shot once they have both fired. Otherwise a shot
+      // decides the round once the other player's would no longer be in time to beat it: a player further away hears
+      // DRAW later and is heard later, so what counts is not who is heard first but who reacted first. A player nearer
+      // than the one who fired has had that long already, so it is decided at once.
       if (falseStart || duel.players.every((id) => duel.shots.has(id))) resolve(duel)
       else if (!duel.deciding) {
         duel.deciding = true
-        const round = duel.round
-        ctx.after(QUICK_DRAW_GRACE_MS, () => {
-          if (duel.round === round) resolve(duel)
-        })
+        const other = duel.players.find((id) => id !== playerId)!
+        const wait = duel.sentAt + shotDeadlineMs(duel.rtts.get(other), drawAt, reactionMs) - ctx.now()
+        if (wait <= 0) resolve(duel)
+        else {
+          const round = duel.round
+          ctx.after(wait, () => {
+            if (duel.round === round) resolve(duel)
+          })
+        }
       }
     },
     playerLeft(playerId) {

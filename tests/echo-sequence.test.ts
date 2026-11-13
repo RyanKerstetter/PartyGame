@@ -32,6 +32,18 @@ test('longer sequences play faster, and there is more time to repeat them', () =
   assert.ok(echoInputMs(12) > echoInputMs(3))
 })
 
+test('the time to repeat a sequence grows faster than the sequence, and is a whole number of milliseconds', () => {
+  let lastExtra = 0
+  for (let length = 3; length <= 30; length += 1) {
+    const time = echoInputMs(length)
+    assert.ok(Number.isInteger(time), `${length} pads: ${time}`)
+    // What each extra pad adds is more than what the one before it added.
+    const extra = time - echoInputMs(length - 1)
+    assert.ok(extra > lastExtra, `${length} pads add ${extra} ms, after ${lastExtra}`)
+    lastExtra = extra
+  }
+})
+
 test('the longest repeated wins, and those out in the same round share a place', () => {
   const standings = rankEcho([
     { playerId: 'first-out', best: 3, out: true },

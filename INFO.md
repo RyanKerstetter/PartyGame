@@ -47,6 +47,7 @@ packages/shared/src/
   protocol.ts            the party's wire format (session events, envelopes) and timeouts
   link.ts                MinigameLink: sends a message by its delivery, receives each message once
   lobby.ts               what the lobby API returns (PublicLobby), player colours
+  jukebox.ts             the jukebox: its public state, limits, reading a YouTube link, where in a song to be
   bracket.ts             a knockout tournament (pairings, byes, standings) for any one-against-one minigame
   reliable-messages.ts   ReliableMessenger (from the MOBA), used for 'acked' delivery
   random.ts              seededRandom: the same random numbers from the same seed on the server and every page
@@ -77,6 +78,8 @@ packages/shared/src/
 apps/server/src/
   index.ts               HTTP lobby API and Geckos connections
   session.ts             PartySession: a lobby's party, its phases, connections and current run
+  jukebox.ts             Jukebox: a lobby's song queue, requests, bans and what is playing (no network in it)
+  youtube.ts             lookupVideo: a video's title and channel from YouTube's oEmbed address
   minigame-run.ts        MinigameRun: one play of a minigame (ready, timers, validation, tick/snapshot loops)
   minigame.ts            the server half's contract (MinigameServerContext, defineServerMinigame)
   minigames/             each minigame's server half, and index.ts listing them
@@ -89,9 +92,13 @@ apps/client/src/
   clock.ts               ClockSync: the page's estimate of the server's clock
   ui/bracket.ts          renderBracket: a tournament bracket as columns, for any minigame that runs one
   sound.ts               sound effects (Web Audio, no files) and muting
+  jukebox/               the jukebox panel (jukebox.ts), keeping the player on the lobby's song (playback.ts), and
+                         YouTube's IFrame player (youtube.ts)
   minigames/             each minigame's page half, and index.ts listing them; kit.ts (board, animation, countdown
-                         beeps, movement keys, other held keys, player strip, colour mixing); for real-time games,
-                         prediction.ts (InputTimeline, Correction) and snapshots.ts (SnapshotBuffer)
+                         beeps, movement keys, other held keys, player strip, colour mixing); paint-palette.ts (Color
+                         Mixer's painter's palette, drawn by palette-board.ts and paint-smear.ts);
+                         for real-time games, prediction.ts (InputTimeline, Correction) and snapshots.ts
+                         (SnapshotBuffer)
 ```
 
 ## Adding a minigame
@@ -181,9 +188,63 @@ Sounds that last as long as something goes on are made with `sound.continuous` (
 tone a few Hz off so it throbs rather than buzzes), and stopped when the minigame ends. A
 steady hiss soon grates, though: Hammer Throw's spin is a whoosh each time the hammer comes round instead.
 
-**Sound on/Sound off** in the party bar mutes everything, and the browser remembers it. Browsers keep a page silent
-until it has been clicked or a key pressed on it; anyone who clicked to join has, and otherwise sound starts from
-their first click or key.
+**Sound on/Sound off** in the party bar mutes the sound effects, and the browser remembers it. Browsers keep a page
+silent until it has been clicked or a key pressed on it; anyone who clicked to join has, and otherwise sound starts from
+their first click or key. The jukebox's music is separate: it has its own volume (below).
+
+## Jukebox
+
+Anyone in a lobby can paste a YouTube link and it plays for the whole lobby at once, in the lobby and through a party.
+**♪ Jukebox** in the lobby's bar and in the party bar opens one panel (`#jukebox`, over either screen): what is
+playing (with its video and how far through it is), the queue, a box to add a song, the listener's own volume, and the
+leader's controls.
+
+- **Adding.** Watch, `youtu.be`, shorts, embed, live and music.youtube.com links all work (`parseYouTubeVideoId` in
+  `packages/shared/src/jukebox.ts`). The server asks YouTube's oEmbed address for the title and channel
+  (`lookupVideo`, `apps/server/src/youtube.ts`), which also turns down a video that does not exist, is private, or is
+  not allowed on other sites. If YouTube cannot be asked, the song goes in under a plain title. The first song plays at
+  once; the rest queue. The same video cannot be queued twice at once, a player can have 5 songs waiting (the leader
+  any number), and the queue holds 30.
+- **Volume.** A slider and a Mute button in the panel, for that listener only, kept in their browser
+  (`party-jukebox-volume`, `party-jukebox-muted`). It does not touch the sound effects.
+- **Leader.** Skip the song that is on; remove any song from the queue (whoever added it is told); **Songs need my OK
+  before they are queued**, which sends other players' songs to a list the leader accepts or turns down (the leader's
+  own songs never wait, and the button in their bar counts the requests); and **Ban** / **Unban** for each player,
+  which stops them adding songs and takes their queued songs and requests away (the one that is playing plays on). A ban
+  belongs to the player's session, so leaving and coming back does not lift it. The leader cannot be banned. Players can
+  take back their own songs and requests.
+- **Who is told.** A request turned down, a song removed, a ban and an unban are said to the player they are about
+  (`notices` in the state), and a song YouTube will not play is skipped and its adder told.
+
+**How it stays together.** The jukebox is `Jukebox` in `apps/server/src/jukebox.ts`, one for each lobby, with no
+network in it (the clock is passed in, so `tests/jukebox.test.ts` can say exactly what happens when). Its state is part
+of `PublicLobby.jukebox`, so it travels with the lobby's polling (every 1.5 s) in the lobby and in a party, and a page
+ignores a state older than one it has seen (`version`). The server decides which song is on and when it started, in its
+own clock (`startedAt`); each page works out how far its clock is from that (the highest of its last ten readings,
+since a slow answer reads low) and so where in the song to be (`playbackPosition`). A song starts 3 s after it is
+decided (`JUKEBOX_LEAD_IN_MS`): every page has heard of it and cued it by then, and starts it at the same moment, rather
+than coming in late and missing its first seconds. A page that joins late, or whose tab slept, jumps to where the song
+is (`resyncTarget`: more than 3 s off, or more than 1 s the first time).
+
+The server does not know how long a song is. Each page's player (YouTube's IFrame API, `apps/client/src/jukebox/
+youtube.ts`, with `playback.ts` deciding what to do) says when its song has ended (`jukebox/ended`), and the first to
+say so moves the queue on: said again, or of a song that is no longer on, or less than 5 s after the song started, it
+counts for nothing. A song a page cannot play (`jukebox/unplayable`) is skipped the same way. If no page reports (all
+tabs closed), the leader's **Skip** moves on.
+
+**Browsers and the keyboard.**
+
+- A browser keeps a page silent until it has been clicked. Someone who opens a lobby link has not, so their button says
+  **♪ Click to hear** and the song starts from where it is on their first click. A song something outside the page has
+  paused shows **Rejoin the music**.
+- The player lives in the panel, which is outside both screens, because an `<iframe>` that is moved starts again.
+  Closed, the panel is moved out of sight (not hidden, which could stop the music).
+- The panel stops key presses at its edge, since a minigame listens for keys on the whole page (typing a link would
+  steer it), and a button clicked with the mouse is let go, or a space would press it again in the middle of a game.
+
+The routes are all `POST /api/lobbies/:code/jukebox/<name>`: `add`, `remove`, `ended`, `unplayable` (anyone in the
+lobby), `skip`, `approve`, `settings`, `ban`, `unban` (the leader). `tests/jukebox.test.ts` covers the link reading,
+the position and resync sums, the rules above and the lookup; how the pages play the songs is tried in a browser.
 
 ## Choosing how each message is sent
 
@@ -202,8 +263,8 @@ Put a counter in the data if order matters.
 
 ### Turn-based and real-time
 
-**Event-driven minigames** (Split Second, Quick Draw, Perfect Circle, Estimation, Color Mixer, Tower Stack, Ring Out,
-Color Clash, Echo Sequence, Hammer Throw, Coin Recall) use `tickHz: 0` and no snapshot. They send events, set deadlines with `ctx.after`, and time things on the page where fairness matters. Split
+**Event-driven minigames** (Split Second, Quick Draw, Perfect Circle, Estimation, Color Mixer, Tower Stack,
+Ring Out, Color Clash, Echo Sequence, Hammer Throw, Coin Recall) use `tickHz: 0` and no snapshot. They send events, set deadlines with `ctx.after`, and time things on the page where fairness matters. Split
 Second times each player's press on their own page, from the frame GO was shown on to the press event's timestamp, so
 latency does not count; the server only rejects a time longer than it could be (`latestPossibleMs`). Tower Stack,
 Color Clash, Quick Draw and Hammer Throw time each drop, answer, press and hold the same way. Nothing tells a page when anyone else pressed in Split Second:
@@ -331,10 +392,13 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   while aiming), and anyone beyond the new edge falls too, the moment the shrinking edge reaches them (so the nearer
   the middle, the later). The last one standing wins. Everyone else ranks by when they fell, to the step: so if the
   last ones all go out in the same turn, the last of them to fall wins.
-- **Dodge Run** (`dodge-run`). Everyone runs the same endless course at once, fast and getting faster (450 to 1100
-  units a second, 14 faster each second). Jump the barriers (Space, W, ↑ or a click; some come in close pairs, cleared
-  in one jump), duck under the drones at head height (hold S or ↓), and do not jump into the high ones. Drones come
-  from 3 s in and high ones from 8 s. Ducking in the air drops you faster. Everyone else is drawn faintly where they
+- **Dodge Run** (`dodge-run`). A penguin on ice: a penguin belly-slides across an ice floe under the northern lights
+  (drawn in `dodge-run-art.ts`; each player's penguin has a scarf in their colour). Everyone slides the same endless
+  course at once, fast and getting faster (450 to 1100 units a second, 14 faster each second). Jump the barriers, which
+  are seals (a pup, or a big one up out of a hole) and cracks in the ice (Space, W, ↑ or a click; some come in close
+  pairs, cleared in one jump), belly-slide under the swooping seagulls at head height (hold S or ↓), and do not jump
+  into the high gliding ones. Seagulls come from 3 s in and high ones from 8 s. Pressing down in the air drops you
+  faster. The look is only the pictures: the rules, sizes and timings are the same as before. Everyone else is drawn faintly where they
   are on the course a moment ago, a little behind you. Furthest wins; it ends when everyone has crashed, or after 150 s. Obstacles are
   never closer together than a jump and a little more, and a bot that only reacts to what is ahead gets through 150 s
   of every course tried, so it is always possible, just very fast. The speeds and gaps are constants in
@@ -364,8 +428,13 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   byes and watching). Two cowboys face each other across a dusk desert, the page's own player on the left. Each round
   of a duel has a "ready" (1.5 s), then a wait of 1.5 to 5 s (a gust of wind, a heartbeat, maybe a tumbleweed), then a
   bell and DRAW; the first to press Space or click after it fires first and wins the round, and the other cowboy goes
-  down. A round is decided as soon as someone fires: 150 ms after the first shot reaches the server (so a shot fired
-  sooner by a player further away, heard a moment later, still wins), or at once for a false start. A press before DRAW, or within 100 ms of it (nobody reacts that fast, as in a sprint start), is a false start,
+  down. A round is decided once someone fires and the other can no longer beat them, or at once for a false start. A
+  higher ping is no disadvantage: the winner is whoever reacted first, not whose shot was heard first. Each duellist's
+  page answers a round (`seen`) as it arrives, so the server knows how long a message takes there and back for that
+  player this round, and waits for their shot until it could no longer have been quicker than the one that has come
+  (that round trip + DRAW + that reaction + 150 ms, at most 1 s of round trip; a player who has not answered is given
+  the 1 s). A shot from a player who is nearer than the one who fired has no one to wait for, so it is decided at once.
+  A press before DRAW, or within 100 ms of it (nobody reacts that fast, as in a sprint start), is a false start,
   and the round goes to the other. A round where both false-start, neither fires, or both fire at exactly the same
   moment is played again. The first to win 3 rounds wins the duel; one that goes 9 rounds is settled by who has won
   more (or a coin). The timings are constants in `quick-draw.ts`.
@@ -374,12 +443,20 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   make (turned another way) is the same, and lock it in. You have 12 s. How far off counts as a share of the answer
   (at most 100%, which no guess also counts as); the least off over the three wins. The ranges and times are
   constants in `estimation.ts`.
-- **Color Mixer** (`color-mixer`). Three rounds of 20 s: match the target colour with red, green and blue sliders
-  (each slider's track shows the colours it would make) and lock it in; when the time is up it is locked as it
-  stands. How close is 100 less the CIE76 colour difference (in Lab, which follows the eye), so 100 is a perfect
-  match. The best match on average wins. At the reveal the real values are shown: the target's red, green and blue
-  under its swatch, and for each player what they mixed and how far each channel was out (+8 is 8 too much, −11 is
-  11 too little).
+- **Color Mixer** (`color-mixer`). A painter's palette. Three rounds of 20 s. The whole game is one realistic palette:
+  a kidney-shaped varnished-wood board with a thumb hole (an SVG with feTurbulence wood grain, in `palette-board.ts`).
+  On it are two smears of paint, as a loaded brush drags them (streaks that thin out, built by `paint-smear.ts`; flat
+  colour with nothing laid over it): the target, wiped on from the start of the stroke when the round begins, and yours
+  below it, on the same wood so the two are judged side by side. Round them are three paints, red (top left), green (top
+  right) and blue (bottom right), with the thumb hole in the fourth corner: drag one up to add more of it and down to add
+  less (the blob grows and shrinks and its number follows; 170 px is the whole range, Shift drags at a sixth of that,
+  and the arrow keys, Page Up/Down, Home and End work on a focused paint), then lock it in; when the time is up it is
+  locked as it stands. How close is 100 less the CIE76 colour difference (in Lab, which follows the eye), so 100 is a
+  perfect match. The best match on average wins. At the reveal the real values are shown: the target's red, green and
+  blue on its tag, and for each player what they mixed and how far each channel was out (+8 is 8 too much, −11 is 11 too
+  little). The palette (paints, drag and keys) is `paint-palette.ts`. Everything on it is placed in `--u`, a hundredth of
+  its width (the board is 100 × 70), so it scales as one, and it sizes itself by the room in `.cm-main`, which is a
+  container (`.cm-palette` in `style.css`); moving a paint or a smear is a number there.
 - **Hammer Throw** (`hammer-throw`). Three throws each in 45 s, everyone on a field of their own with everyone's
   throws marked. Hold Space (or the mouse button) to spin: the hammer speeds up for as long as it is held (two turns a
   second after 4 s), and is let go of anyway at 6.5 s. Let go and it flies off the way it was going, as far as it
@@ -391,7 +468,7 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
 - **Echo Sequence** (`echo-sequence`). Nine plain pads in a 3 × 3 grid, alike but for where they are and the note
   each plays (soft, low notes up a pentatonic scale from G3). A sequence lights up and plays (3 long to start, one
   longer each round, a little faster each time: 430 ms a pad at first, down to 220 ms), then everyone repeats it by
-  clicking the pads or pressing 1 to 9 (left to right, top row first; the number pad as it is laid out). The first mistake, or running out of time, puts you out; the last one in wins, and those out in
+  clicking the pads or pressing 1 to 9 (left to right, top row first; the number pad as it is laid out). The time to repeat it grows a little faster than the sequence does: `ECHO_INPUT_BASE_MS + ECHO_INPUT_LINEAR_MS × length + ECHO_INPUT_QUADRATIC_MS × length²` in `echo-sequence.ts` (2 s + 600 ms and 2 ms a pad: 3.8 s for 3, 8.2 s for 10, 14.8 s for 20, 21.8 s for 30; set the last to 0 for a straight line). A bar along the bottom of the page shows the time left, emptying from the right and red for the last 3 s; it stops when you finish or slip, to show what you had left. The first mistake, or running out of time, puts you out; the last one in wins, and those out in
   the same round share a place. Everyone gets the same sequence.
 - **Tug of War** (`tug-of-war`). A knockout tournament for 2 to 8, run like Slingshot's (the same bracket, byes and
   watching). Two players hold a rope over a mud pit, with a ribbon in the middle. Every click (or press of Space)

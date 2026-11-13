@@ -9,10 +9,10 @@ import { sfx } from '../sound.ts'
 import { element } from '../ui/dom.ts'
 import { animate, createPlayerStrip } from './kit.ts'
 import { defineClientMinigame } from './minigame-client.ts'
+import { createPalette, PALETTE_START } from './paint-palette.ts'
 
 type Phase = 'waiting' | 'ready' | 'mixing' | 'locked' | 'reveal'
 
-const CHANNELS = ['Red', 'Green', 'Blue'] as const
 const TICK_SECONDS = 5
 // A match this good or better gets the happy sound at the reveal.
 const GREAT_MATCH = 90
@@ -21,88 +21,47 @@ const channels = (rgb: Rgb): string => rgb.join(', ')
 // A difference with its sign: +8, −11 (a real minus, as elsewhere), or ±0.
 const signed = (value: number): string => (value > 0 ? `+${value}` : value < 0 ? `−${Math.abs(value)}` : '±0')
 
-// Color Mixer on the page: the target and the player's own colour side by side, and a slider for each of red, green
-// and blue, each one's track showing what moving it would do. Locking in sends the colour; when the time runs out it
-// is sent as it stands.
-// At the reveal the real values are shown: the target's red, green and blue under its swatch, and for each player what
-// they mixed and how far each channel was out (+8 is 8 too much, −11 is 11 too little).
-// Sounds: a chime as each target appears, a tick as a slider moves, the hand-in, ticks in the last seconds, a whistle
-// at time, and a blip for a great match (a softer one otherwise) at the reveal.
+// Color Mixer on the page, as a painter's palette (paint-palette.ts). Both colours are smears of paint on the one board,
+// the target above and the player's own below it, so that they can be judged side by side on the same wood, with a blob
+// of each of the three paints, red, green and blue, round them to mix the player's from. Drag a paint up to add more of
+// it, down to add less. Locking in sends the colour; when the time runs out it is sent as it stands.
+// At the reveal the real values are shown: the target's red, green and blue on its tag, and for each player what they
+// mixed and how far each channel was out (+8 is 8 too much, −11 is 11 too little).
+// Sounds: a chime as each target appears, a tick as a paint is dragged, the hand-in, ticks in the last seconds, a
+// whistle at time, and a blip for a great match (a softer one otherwise) at the reveal.
 export default defineClientMinigame(colorMixer, (ctx) => {
   const strip = createPlayerStrip(ctx.players, ctx.colorOf, ctx.me.id)
   const banner = element('p', 'mg-banner', 'Get ready…')
-  const target = element('div', 'cm-color')
-  const mine = element('div', 'cm-color')
-  const targetCaption = element('figcaption', '', 'Target')
-  const mineCaption = element('figcaption', '', 'Yours')
-  const swatches = element('div', 'cm-swatches',
-    element('figure', 'cm-swatch', target, targetCaption),
-    element('figure', 'cm-swatch', mine, mineCaption))
-  const sliders = CHANNELS.map((name) => {
-    const input = element('input', 'cm-slider')
-    input.type = 'range'
-    input.min = '0'
-    input.max = '255'
-    input.value = '128'
-    input.setAttribute('aria-label', name)
-    const shown = element('output', 'cm-value', '128')
-    return { input, shown, row: element('label', 'cm-row', element('span', '', name[0]), input, shown) }
-  })
+  // The target smear is only painted on once the round begins.
+  const palette = createPalette({ caption: 'Yours', targetCaption: 'Target' })
+  const hint = element('p', 'cm-hint', 'Drag a paint up to add more of it, down to add less. Hold Shift to go slowly.')
   const lock = element('button', 'cm-lock', 'Lock in')
   lock.type = 'button'
   const results = element('ol', 'cm-results')
   ctx.root.append(element('div', 'mg-game', strip.element, banner,
-    element('div', 'cm-main', swatches, element('div', 'cm-sliders', ...sliders.map((slider) => slider.row)), lock, results)))
+    element('div', 'cm-main', palette.element, hint, lock, results)))
 
   let phase: Phase = 'waiting'
   let round = 0
   let goal: Rgb = [0, 0, 0]
   let mixFrom = 0
   let mixUntil = 0
-  let lastSlide = 0
   let lastTick = 0
-
-  const current = (): Rgb => sliders.map((slider) => Number(slider.input.value)) as Rgb
-
-  // The player's colour, each value beside its slider, and each track running from that channel at 0 to it at 255
-  // with the other two as they are.
-  const paint = (): void => {
-    const rgb = current()
-    mine.style.background = rgbText(rgb)
-    sliders.forEach((slider, index) => {
-      slider.shown.textContent = String(rgb[index])
-      const low = [...rgb] as Rgb
-      const high = [...rgb] as Rgb
-      low[index] = 0
-      high[index] = 255
-      slider.input.style.background = `linear-gradient(to right, ${rgbText(low)}, ${rgbText(high)})`
-    })
-  }
 
   const setEnabled = (): void => {
     const mixing = phase === 'mixing'
-    for (const slider of sliders) slider.input.disabled = !mixing
+    palette.setEnabled(mixing)
     lock.disabled = !mixing
   }
 
   const lockIn = (): void => {
     if (phase !== 'mixing') return
-    ctx.send('lock', { round, rgb: current() })
+    ctx.send('lock', { round, rgb: palette.rgb() })
     phase = 'locked'
     strip.mark(ctx.me.id, '✓')
     setEnabled()
   }
 
-  for (const slider of sliders) {
-    slider.input.addEventListener('input', () => {
-      paint()
-      const now = performance.now()
-      if (now - lastSlide > 40) {
-        lastSlide = now
-        sfx.slide()
-      }
-    })
-  }
   lock.addEventListener('click', () => {
     if (phase !== 'mixing') return
     lockIn()
@@ -112,8 +71,8 @@ export default defineClientMinigame(colorMixer, (ctx) => {
   const bannerText = (now: number): string => {
     if (phase === 'waiting') return 'Get ready…'
     const heading = `Round ${round} of ${MIXER_ROUNDS}`
-    if (phase === 'ready') return `${heading}: here comes the colour`
-    if (phase === 'mixing') return `${heading}: match it! ${Math.max(0, Math.ceil((mixUntil - now) / 1000))} s`
+    if (phase === 'ready') return `${heading}: the target is about to be smeared on`
+    if (phase === 'mixing') return `${heading}: match the target! ${Math.max(0, Math.ceil((mixUntil - now) / 1000))} s`
     if (phase === 'locked') return `${heading}: locked in, waiting for the others`
     return heading
   }
@@ -121,7 +80,8 @@ export default defineClientMinigame(colorMixer, (ctx) => {
   const stopAnimating = animate((now) => {
     if (phase === 'ready' && now >= mixFrom) {
       phase = 'mixing'
-      target.style.background = rgbText(goal)
+      // The target is smeared on the palette.
+      palette.setTarget(goal)
       sfx.show()
       setEnabled()
     }
@@ -140,7 +100,6 @@ export default defineClientMinigame(colorMixer, (ctx) => {
     if (banner.textContent !== text) banner.textContent = text
   })
 
-  paint()
   setEnabled()
 
   return {
@@ -154,11 +113,11 @@ export default defineClientMinigame(colorMixer, (ctx) => {
           mixUntil = mixFrom + message.data.mixMs
           phase = 'ready'
           lastTick = 0
-          target.style.background = '#24344c'
-          targetCaption.textContent = 'Target'
-          mineCaption.textContent = 'Yours'
-          for (const slider of sliders) slider.input.value = '128'
-          paint()
+          // A clean board, and every paint back as it began.
+          palette.setTarget(null)
+          palette.setTargetCaption('Target')
+          palette.setCaption('Yours')
+          palette.set(PALETTE_START)
           setEnabled()
           results.replaceChildren()
           for (const player of ctx.players) strip.mark(player.id, '')
@@ -176,9 +135,9 @@ export default defineClientMinigame(colorMixer, (ctx) => {
           else sfx.otherDone()
           // The real colour, and what the player locked in.
           const answer = message.data.target
-          target.style.background = rgbText(answer)
-          targetCaption.textContent = `Target: ${channels(answer)}`
-          if (own?.rgb) mineCaption.textContent = `Yours: ${channels(own.rgb)}`
+          palette.setTarget(answer)
+          palette.setTargetCaption(`Target: ${channels(answer)}`)
+          if (own?.rgb) palette.setCaption(`Yours: ${channels(own.rgb)}`)
           const sorted = [...message.data.mixes].sort((a, b) => b.match - a.match)
           results.replaceChildren(...sorted.map((mix) => {
             const swatch = element('span', 'cm-chip')

@@ -58,9 +58,20 @@ export function echoStepMs(length: number): number {
   return Math.max(220, 430 - length * 12)
 }
 
-// How long there is to repeat a sequence this long.
+// The time to repeat a sequence grows a little faster than the sequence does (semi-quadratically), as it is harder to
+// hold a long one in your head than to press it: BASE + LINEAR × length + QUADRATIC × length². With QUADRATIC at 0 it is
+// the plain straight line (a fixed time per pad); the more QUADRATIC, the more each extra pad adds to the time.
+//   BASE       a head start, whatever the length, to find the pads and begin.
+//   LINEAR     the time every pad adds, so the first rounds' feel.
+//   QUADRATIC  how much more each pad adds than the one before, so the late rounds' feel.
+// Each extra pad adds LINEAR + QUADRATIC × (2 × length + 1) ms.
+export const ECHO_INPUT_BASE_MS = 2_000
+export const ECHO_INPUT_LINEAR_MS = 600
+export const ECHO_INPUT_QUADRATIC_MS = 30
+
+// How long there is to repeat a sequence this long (a whole number of milliseconds, as the protocol wants).
 export function echoInputMs(length: number): number {
-  return 1_500 + length * 450
+  return Math.round(ECHO_INPUT_BASE_MS + ECHO_INPUT_LINEAR_MS * length + ECHO_INPUT_QUADRATIC_MS * length * length)
 }
 
 // The first `length` pads of a game's sequence: each round's is the last round's with one more on the end. No pad

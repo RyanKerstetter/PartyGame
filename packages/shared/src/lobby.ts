@@ -1,3 +1,4 @@
+import type { PublicJukebox } from './jukebox.js'
 import type { RunResults } from './minigame.js'
 import type { SessionPhase } from './protocol.js'
 
@@ -67,6 +68,8 @@ export type PublicLobby = {
   messages: ChatMessage[]
   maxPlayers: number
   session: PublicSession
+  // The songs playing and queued for the whole lobby, in the lobby and in a party alike.
+  jukebox: PublicJukebox
   // How the last minigame ended, kept so players back in the lobby can see it.
   lastResults?: RunResults
 }

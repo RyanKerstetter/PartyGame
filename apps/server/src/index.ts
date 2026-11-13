@@ -11,6 +11,7 @@ import {
   LOBBY_MAX_PLAYERS,
   MinigameLink,
   NAME_MAX_LENGTH,
+  parseYouTubeVideoId,
   PingSchema,
   SessionJoinSchema,
   SessionReadySchema,
@@ -20,9 +21,11 @@ import {
   type RunPlayer,
 } from '../../../packages/shared/src/index.js'
 import { HttpError, CORS_HEADERS, readJson, requireSessionField, sendJson } from './http.js'
+import { Jukebox, type JukeboxUser } from './jukebox.js'
 import { Logger } from './log.js'
 import { serverMinigames } from './minigames/index.js'
 import { PartySession, type SessionConnection } from './session.js'
+import { lookupVideo } from './youtube.js'
 
 const port = readPort('LOBBY_API_PORT', 9210)
 const gamePort = readPort('GECKOS_PORT', 9211)
@@ -65,6 +68,7 @@ type Lobby = {
   messages: ChatMessage[]
   nextMessageId: number
   session: PartySession
+  jukebox: Jukebox
 }
 
 const lobbies = new Map<string, Lobby>()
@@ -107,6 +111,7 @@ function toPublicLobby(lobby: Lobby): PublicLobby {
     messages: lobby.messages,
     maxPlayers,
     session: lobby.session.publicSession(),
+    jukebox: lobby.jukebox.snapshot(),
     ...(lobby.session.lastResults ? { lastResults: lobby.session.lastResults } : {}),
   }
 }
@@ -129,6 +134,7 @@ function dropPlayer(lobby: Lobby, sessionId: string, departure: Departure, by?: 
   const name = lobby.players.get(sessionId)?.name
   const removed = lobby.players.delete(sessionId)
   lobby.session.removePlayer(sessionId)
+  lobby.jukebox.playerLeft(sessionId)
   if (removed) log.info(`player ${departure}`, { lobby: lobby.code, name, by, players: `${lobby.players.size}/${maxPlayers}` })
   return removed
 }
@@ -193,6 +199,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
       messages: [],
       nextMessageId: 1,
       session: new PartySession({ lobbyCode: code, minigames: serverMinigames, log }),
+      jukebox: new Jukebox(),
     }
     const player = upsertPlayer(lobby, playerRequest.sessionId, playerRequest.name)
     lobbies.set(code, lobby)
@@ -219,6 +226,15 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     const sessionId = requireBodySessionId(body)
     requireLeader(lobby, sessionId)
     return { body, sessionId }
+  }
+  // Who is asking the jukebox for something, and whether they lead.
+  const jukeboxUser = (sessionId: string): JukeboxUser => {
+    const player = requireMember(lobby, sessionId)
+    return { id: player.id, name: player.name, isLeader: player.id === lobby.leaderId }
+  }
+  const trackIdIn = (body: Record<string, unknown>): number => {
+    if (typeof body.trackId !== 'number' || !Number.isInteger(body.trackId)) throw new HttpError(400, 'A song is required.')
+    return body.trackId
   }
 
   // A party that has started can still be joined: the new player plays from the next minigame on.
@@ -304,6 +320,84 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     const target = requireSessionField(body, 'targetSessionId', 'A valid target player is required.')
     if (target === lobby.leaderId) throw new HttpError(400, 'The lobby leader cannot be kicked.')
     if (!dropPlayer(lobby, target, 'kicked from lobby', nameOf(sessionId))) throw new HttpError(404, 'Player is no longer in this lobby.')
+    return reply()
+  }
+
+  // The jukebox, in the lobby and in a party. Anyone can add a song, take one of their own back, and say that the song
+  // they were playing has ended or cannot be played; the rest is the leader's.
+  if (isAction('jukebox/add')) {
+    const body = await readJson(request)
+    const sessionId = requireBodySessionId(body)
+    const videoId = typeof body.url === 'string' ? parseYouTubeVideoId(body.url) : undefined
+    if (!videoId) throw new HttpError(400, 'That is not a YouTube link. Paste the address of a video.')
+    lobby.jukebox.assertCanAdd(jukeboxUser(sessionId))
+    const video = await lookupVideo(videoId)
+    // Looking the video up takes a moment, in which the player may have been banned or left: who they are is checked again.
+    const by = jukeboxUser(sessionId)
+    const { outcome } = lobby.jukebox.add(by, video)
+    log.info('jukebox song added', { lobby: lobby.code, by: by.name, title: video.title, outcome })
+    return reply(201, { outcome })
+  }
+
+  if (isAction('jukebox/remove')) {
+    const body = await readJson(request)
+    lobby.jukebox.remove(trackIdIn(body), jukeboxUser(requireBodySessionId(body)))
+    return reply()
+  }
+
+  // A page's song has ended, or cannot be played. Every page says so, and the first to is the one that counts.
+  if (isAction('jukebox/ended')) {
+    const body = await readJson(request)
+    jukeboxUser(requireBodySessionId(body))
+    lobby.jukebox.ended(trackIdIn(body))
+    return reply()
+  }
+
+  if (isAction('jukebox/unplayable')) {
+    const body = await readJson(request)
+    const by = jukeboxUser(requireBodySessionId(body))
+    const skipped = lobby.jukebox.unplayable(trackIdIn(body))
+    if (skipped) log.warn('jukebox song could not be played', { lobby: lobby.code, title: skipped.title, reportedBy: by.name })
+    return reply()
+  }
+
+  if (isAction('jukebox/skip')) {
+    const { sessionId } = await leaderRequest()
+    const skipped = lobby.jukebox.skip()
+    log.info('jukebox song skipped', { lobby: lobby.code, by: nameOf(sessionId), title: skipped.title })
+    return reply()
+  }
+
+  if (isAction('jukebox/approve')) {
+    const { body } = await leaderRequest()
+    lobby.jukebox.approve(trackIdIn(body))
+    return reply()
+  }
+
+  if (isAction('jukebox/settings')) {
+    const { body, sessionId } = await leaderRequest()
+    if (typeof body.requireApproval !== 'boolean') throw new HttpError(400, 'Say whether songs need approval.')
+    lobby.jukebox.setRequireApproval(body.requireApproval)
+    log.info('jukebox approval changed', { lobby: lobby.code, by: nameOf(sessionId), requireApproval: body.requireApproval })
+    return reply()
+  }
+
+  if (isAction('jukebox/ban')) {
+    const { body, sessionId } = await leaderRequest()
+    const target = requireSessionField(body, 'targetSessionId', 'A valid target player is required.')
+    if (target === lobby.leaderId) throw new HttpError(400, 'The lobby leader cannot be banned from the jukebox.')
+    const name = nameOf(target)
+    if (name === undefined) throw new HttpError(404, 'Player is no longer in this lobby.')
+    lobby.jukebox.ban(target, name)
+    log.info('jukebox player banned', { lobby: lobby.code, name, by: nameOf(sessionId) })
+    return reply()
+  }
+
+  if (isAction('jukebox/unban')) {
+    const { body, sessionId } = await leaderRequest()
+    const target = requireSessionField(body, 'targetSessionId', 'A valid target player is required.')
+    lobby.jukebox.unban(target)
+    log.info('jukebox player unbanned', { lobby: lobby.code, by: nameOf(sessionId) })
     return reply()
   }
 

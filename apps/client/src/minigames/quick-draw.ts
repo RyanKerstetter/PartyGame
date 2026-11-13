@@ -474,6 +474,9 @@ export default defineClientMinigame(quickDraw, (ctx) => {
         }
         case 'duel':
           showing.set(message.data.slot, { news: message.data, at: performance.now() })
+          // Answer at once: how long that takes to reach the server is how much later than a nearer player's this page's
+          // shot will be heard, which the server allows for when it decides the round.
+          if (myDuel()?.slot === message.data.slot) ctx.send('seen', { round: message.data.round })
           return
         case 'result': {
           const data = message.data

@@ -26,7 +26,10 @@
       <section id="lobby-panel" aria-label="Lobby" hidden>
         <header class="lobby-header">
           <p class="lobby-code">Lobby code <strong id="active-code"></strong> <button id="copy-button" type="button">Copy</button> <span id="copy-status" class="copy-status" role="status" aria-live="polite"></span></p>
-          <button id="leave-button" type="button">Leave lobby</button>
+          <div class="lobby-header-actions">
+            <button id="lobby-jukebox-button" class="jukebox-toggle" type="button" aria-expanded="false">♪ Jukebox</button>
+            <button id="leave-button" type="button">Leave lobby</button>
+          </div>
         </header>
 
         <div class="lobby-grid">
@@ -87,6 +90,7 @@
           <ul id="party-players" class="party-players" aria-label="Players"></ul>
           <div class="party-actions">
             <span id="party-ping" class="party-ping" title="Round trip to the game server"></span>
+            <button id="party-jukebox-button" class="jukebox-toggle" type="button" aria-expanded="false">♪ Jukebox</button>
             <button id="party-sound-button" type="button" aria-pressed="false">Sound on</button>
             <button id="party-stop-button" type="button" hidden>Stop minigame</button>
             <button id="party-end-button" type="button" hidden>Back to lobby</button>
@@ -130,6 +134,66 @@
         <p id="party-status" class="party-status" role="status" aria-live="polite" hidden></p>
       </section>
     </main>
+
+    <!-- The jukebox is outside both screens: its player must not be moved (a moved <iframe> starts again), so the song
+         plays on as the lobby becomes a party and back. Closed, it is out of sight but still playing. -->
+    <aside id="jukebox" class="jukebox is-closed" aria-label="Jukebox" hidden inert>
+      <header class="jukebox-head">
+        <h2>Jukebox</h2>
+        <button id="jukebox-close" type="button">Close</button>
+      </header>
+
+      <div id="jukebox-video" class="jukebox-video" hidden><div id="jukebox-player"></div></div>
+
+      <div class="jukebox-now">
+        <p id="jukebox-title" class="jukebox-title">Nothing is playing.</p>
+        <p id="jukebox-by" class="jukebox-meta"></p>
+        <div class="jukebox-progress" aria-hidden="true"><div id="jukebox-progress-bar"></div></div>
+        <p id="jukebox-time" class="jukebox-meta"></p>
+        <p id="jukebox-playback-note" class="jukebox-note" role="status" aria-live="polite" hidden></p>
+        <div class="jukebox-buttons">
+          <button id="jukebox-listen" type="button" hidden>Click to hear it</button>
+          <button id="jukebox-skip" type="button" hidden>Skip</button>
+        </div>
+      </div>
+
+      <div class="jukebox-volume">
+        <button id="jukebox-mute" type="button" aria-pressed="false">Mute</button>
+        <label for="jukebox-volume-slider" class="visually-hidden">Jukebox volume</label>
+        <input id="jukebox-volume-slider" type="range" min="0" max="100" step="1" value="50" />
+        <output id="jukebox-volume-text" for="jukebox-volume-slider">50%</output>
+      </div>
+
+      <form id="jukebox-form" class="jukebox-form">
+        <label for="jukebox-url" class="visually-hidden">YouTube link</label>
+        <input id="jukebox-url" type="text" inputmode="url" maxlength="300" autocomplete="off" placeholder="Paste a YouTube link" />
+        <button id="jukebox-add" type="submit">Add</button>
+      </form>
+      <p id="jukebox-note" class="jukebox-meta" hidden></p>
+      <p id="jukebox-message" class="jukebox-message" role="status" aria-live="polite"></p>
+
+      <section id="jukebox-requests" aria-labelledby="jukebox-requests-title" hidden>
+        <h3 id="jukebox-requests-title">Waiting for the leader</h3>
+        <ul id="jukebox-requests-list" class="jukebox-list"></ul>
+      </section>
+
+      <section aria-labelledby="jukebox-queue-title">
+        <h3 id="jukebox-queue-title">Up next</h3>
+        <ol id="jukebox-queue" class="jukebox-list"></ol>
+        <p id="jukebox-queue-empty" class="jukebox-meta">Nothing is queued.</p>
+      </section>
+
+      <section id="jukebox-leader" aria-labelledby="jukebox-leader-title" hidden>
+        <h3 id="jukebox-leader-title">Leader controls</h3>
+        <label class="jukebox-check">
+          <input id="jukebox-approval" type="checkbox" />
+          <span>Songs need my OK before they are queued</span>
+        </label>
+        <h4>Who can add songs</h4>
+        <ul id="jukebox-people" class="jukebox-list"></ul>
+      </section>
+    </aside>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

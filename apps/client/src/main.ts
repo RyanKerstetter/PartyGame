@@ -10,6 +10,7 @@ import {
 } from '../../../packages/shared/src/index.ts'
 import { lobbyCodeFromSearch, searchWithLobby, searchWithoutLobby } from './lobby-link.ts'
 import { errorMessage, request } from './lobby-api.ts'
+import { createJukebox } from './jukebox/jukebox.ts'
 import { openPartyScreen, type LeaderAction, type PartyScreen } from './party/party-screen.ts'
 import { element, requireElement } from './ui/dom.ts'
 import { renderStandings } from './ui/standings.ts'
@@ -56,6 +57,22 @@ let currentLobby: Lobby | null = null
 let pollTimer: number | undefined
 let party: PartyScreen | undefined
 
+// The jukebox is one panel for the page: its songs play in the lobby and in the party, and its buttons are in the bar
+// of each. What it asks the lobby server for comes back as the lobby, which it (like everything else) is shown.
+const jukebox = createJukebox({
+  root: requiredElement<HTMLElement>('#jukebox'),
+  sessionId,
+  toggles: [requiredElement<HTMLButtonElement>('#lobby-jukebox-button'), requiredElement<HTMLButtonElement>('#party-jukebox-button')],
+  act: async (action, body) => {
+    let problem: string | undefined
+    const result = await lobbyAction(`jukebox/${action}`, body, (text) => {
+      problem = text
+    })
+    if (!result) return { ok: false, problem: problem ?? 'You are not in a lobby.' }
+    return { ok: true, ...(typeof result.outcome === 'string' ? { outcome: result.outcome } : {}) }
+  },
+})
+
 // crypto.randomUUID only exists on HTTPS pages and localhost; a server reached over plain HTTP still has
 // getRandomValues.
 function createSessionId(): string {
@@ -79,11 +96,12 @@ async function lobbyAction(
   action: string,
   body: Record<string, unknown> = {},
   onError: (text: string) => void = (text) => setLobbyMessage(text, true),
-): Promise<{ lobby: Lobby } | undefined> {
+): Promise<({ lobby: Lobby } & Record<string, unknown>) | undefined> {
   if (!currentLobby) return undefined
   try {
-    const result = await lobbyRequest(currentLobby, action, 'POST', body)
-    showLobbyState(result.lobby)
+    const result = await lobbyRequest<{ lobby: Lobby } & Record<string, unknown>>(currentLobby, action, 'POST', body)
+    // The player may have left the lobby while the server was answering.
+    if (currentLobby) showLobbyState(result.lobby)
     return result
   } catch (error) {
     onError(errorMessage(error))
@@ -105,6 +123,7 @@ function setLobbyMessage(text: string, isError = false): void {
 function showLobbyState(lobby: Lobby): void {
   currentLobby = lobby
   renderLobby(lobby)
+  jukebox.update(lobby)
   if (lobby.session.phase !== 'idle') openParty(lobby)
   else closeParty()
 }
@@ -351,6 +370,7 @@ async function leaveLobby(): Promise<void> {
 
 function returnToEntry(): void {
   closeParty()
+  jukebox.close()
   window.clearInterval(pollTimer)
   currentLobby = null
   lobbyPanel.hidden = true

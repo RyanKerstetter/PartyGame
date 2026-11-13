@@ -5,6 +5,9 @@ import { seededRandom } from '../random.js'
 
 // Dodge Run: everyone runs the same endless course at once, faster and faster. Jump over the barriers, duck under the
 // drones, and don't jump into the high ones. Run into anything and you are out. Whoever runs furthest wins.
+// On the page it is a penguin on an ice floe (apps/client/src/minigames/dodge-run-art.ts): the barriers are seals and
+// a crack in the ice, the drones seagulls, and ducking is a belly-slide. Only the pictures are themed; the rules here
+// are as they were.
 //
 // The course is made on both sides from a seed. Each page runs its own player (so a jump happens the moment the key
 // goes down) in fixed steps of RUN_STEP_MS, and sends each jump and duck with the step it happened on, and how far it
@@ -68,8 +71,8 @@ export type RunInput = { n: number; step: number; action: RunAction }
 export const dodgeRun = defineMinigame({
   id: 'dodge-run',
   name: 'Dodge Run',
-  summary: 'A fast, hard endless run, the same course for everyone: jump the barriers, duck the drones. Furthest wins.',
-  controls: 'Jump: Space, W or ↑ (or click). Duck: hold S or ↓. Ducking in the air drops you faster.',
+  summary: 'A penguin belly-slides across an ice floe, jumping cracks and seals and ducking under swooping seagulls. The same course for everyone: furthest wins.',
+  controls: 'Jump: Space, W or ↑ (or click). Belly-slide: hold S or ↓. Pressing down in the air drops you faster.',
   minPlayers: 1,
   maxPlayers: LOBBY_MAX_PLAYERS,
   tickHz: 0,

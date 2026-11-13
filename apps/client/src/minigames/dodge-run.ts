@@ -5,25 +5,19 @@ import {
   RUN_MAX_MS,
   RUN_UNITS_PER_METRE,
   runDistance,
-  RUNNER_DUCK_HEIGHT,
-  RUNNER_HEIGHT,
-  RUNNER_WIDTH,
   RunnerSim,
   stepAt,
-  type Obstacle,
   type RunAction,
   type RunInput,
 } from '../../../../packages/shared/src/minigames/dodge-run.ts'
 import { sfx } from '../sound.ts'
 import { element } from '../ui/dom.ts'
+import { drawObstacle, drawPenguin, drawScene, drawSnow, HEIGHT, WIDTH } from './dodge-run-art.ts'
 import { animate, countdownBeeps, countdownNumber, createBoard, createHeldKeys, createPlayerStrip } from './kit.ts'
 import { defineClientMinigame } from './minigame-client.ts'
 
 type Phase = 'waiting' | 'countdown' | 'running' | 'crashed' | 'over'
 
-const WIDTH = 960
-const HEIGHT = 320
-const GROUND = 270
 // Where the page's own runner is drawn from the left: far enough in that everyone else, a little behind, is seen.
 const RUNNER_X = 250
 // Everyone else is run this far behind the page's own clock, so the inputs the server passes on have arrived.
@@ -34,28 +28,22 @@ const MILESTONE_METRES = 100
 const JUMP_KEYS = ['Space', 'KeyW', 'ArrowUp']
 const DUCK_KEYS = ['KeyS', 'ArrowDown']
 
-const SKY = '#0b1220'
-const HILLS = '#14213a'
-const GROUND_COLOR = '#3a4d68'
-const BARRIER = '#f5c518'
-const BARRIER_STRIPE = '#202820'
-const DRONE = '#c9d4e2'
-
 // Everyone else is run here too, with the same steps, from their inputs as the server passes them on, a moment
 // behind (GHOST_DELAY_MS): they run as smoothly as the page's own player, and are drawn faintly where they are on
 // the course, a little behind. An input that comes later than that (rarely) has their run made again from the start.
 
 type Ghost = { sim: RunnerSim; heard: Map<number, RunInput>; added: number; stale: boolean }
 
-// Dodge Run on the page. It runs its own player step by step (the same steps the server will run), so a jump goes
-// the moment the key does, and it sends each input with its step.
-// Sounds: the countdown and GO, a boing for each jump and a swish for each duck, a crash (quieter for others), and a
-// two-note ding every hundred metres.
+// Dodge Run on the page, as a penguin on an ice floe (drawn in dodge-run-art.ts): it jumps the seals and cracks and
+// belly-slides under the seagulls. It runs its own player step by step (the same steps the server will run), so a jump
+// goes the moment the key does, and it sends each input with its step.
+// Sounds: the countdown and GO, a boing for each jump and a swish for each belly-slide, a crash (quieter for others),
+// and a two-note ding every hundred metres.
 export default defineClientMinigame(dodgeRun, (ctx) => {
   const strip = createPlayerStrip(ctx.players, ctx.colorOf, ctx.me.id)
   const banner = element('p', 'mg-banner', 'Get ready…')
   const area = element('div', 'mg-area')
-  const hint = element('p', 'mg-hint', 'Jump: Space, W or ↑ (or click). Duck: hold S or ↓.')
+  const hint = element('p', 'mg-hint', 'Jump the seals and cracks: Space, W or ↑ (or click). Belly-slide under the seagulls: hold S or ↓.')
   ctx.root.append(element('div', 'mg-game', strip.element, banner, area, hint))
   const board = createBoard(area, WIDTH, HEIGHT)
   board.canvas.classList.add('is-pointer')
@@ -103,78 +91,11 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
     jump(event.timeStamp)
   })
 
-  // ---------------------------------------------------------------- drawing
-
-  // A runner whose feet are `y` up from the ground at `x` on the board: a body, a head and legs that swing as they
-  // run (`stride` is how far they have run).
-  const drawRunner = (context: CanvasRenderingContext2D, x: number, y: number, ducking: boolean, color: string, stride: number, crashed: boolean): void => {
-    const height = ducking ? RUNNER_DUCK_HEIGHT : RUNNER_HEIGHT
-    const feet = GROUND - y
-    const legs = ducking ? 8 : 14
-    const swing = y > 0 || crashed ? 0 : Math.sin(stride / 14) * 7
-    context.strokeStyle = color
-    context.lineWidth = 5
-    context.lineCap = 'round'
-    context.beginPath()
-    context.moveTo(x + RUNNER_WIDTH / 2, feet - legs)
-    context.lineTo(x + RUNNER_WIDTH / 2 - swing, feet)
-    context.moveTo(x + RUNNER_WIDTH / 2, feet - legs)
-    context.lineTo(x + RUNNER_WIDTH / 2 + swing, feet)
-    context.stroke()
-    context.fillStyle = color
-    const bodyTop = feet - height
-    const bodyHeight = height - legs - (ducking ? 0 : 12)
-    context.fillRect(x + (ducking ? 0 : 6), bodyTop + (ducking ? 4 : 12), RUNNER_WIDTH - (ducking ? 0 : 12), bodyHeight)
-    context.beginPath()
-    context.arc(ducking ? x + RUNNER_WIDTH - 4 : x + RUNNER_WIDTH / 2 + 2, bodyTop + (ducking ? 8 : 7), 8, 0, Math.PI * 2)
-    context.fill()
-    if (crashed) {
-      context.fillStyle = '#ffffff'
-      context.font = '700 16px system-ui, sans-serif'
-      context.fillText('✗', x + RUNNER_WIDTH / 2, bodyTop - 6)
-    }
-  }
-
-  const drawObstacle = (context: CanvasRenderingContext2D, obstacle: Obstacle, x: number, now: number): void => {
-    const top = GROUND - obstacle.y - obstacle.height
-    if (obstacle.kind === 'drone' || obstacle.kind === 'high') {
-      // A drone: a body and a spinning rotor.
-      context.fillStyle = DRONE
-      context.fillRect(x + 6, top + 8, obstacle.width - 12, obstacle.height - 10)
-      context.fillStyle = '#e5484d'
-      context.fillRect(x + obstacle.width / 2 - 3, top + 12, 6, 6)
-      const spin = Math.abs(Math.sin(now / 40)) * (obstacle.width / 2)
-      context.strokeStyle = DRONE
-      context.lineWidth = 3
-      context.beginPath()
-      context.moveTo(x + obstacle.width / 2 - spin, top + 3)
-      context.lineTo(x + obstacle.width / 2 + spin, top + 3)
-      context.stroke()
-      return
-    }
-    // A barrier: striped.
-    context.fillStyle = BARRIER
-    context.fillRect(x, top, obstacle.width, obstacle.height)
-    context.save()
-    context.beginPath()
-    context.rect(x, top, obstacle.width, obstacle.height)
-    context.clip()
-    context.strokeStyle = BARRIER_STRIPE
-    context.lineWidth = 6
-    for (let stripe = -obstacle.height; stripe < obstacle.width; stripe += 16) {
-      context.beginPath()
-      context.moveTo(x + stripe, top + obstacle.height)
-      context.lineTo(x + stripe + obstacle.height, top)
-      context.stroke()
-    }
-    context.restore()
-  }
-
   const bannerText = (now: number, running: number): string => {
     if (phase === 'waiting') return 'Get ready…'
     if (phase === 'countdown') return `Get ready… ${countdownNumber(goTime - now)}`
     const mine = metres(sim?.state.crashedAt ?? sim?.state.step ?? 0)
-    if (phase === 'crashed') return running > 0 ? `Crashed at ${mine} m · ${running} still running` : `Crashed at ${mine} m`
+    if (phase === 'crashed') return running > 0 ? `Wiped out at ${mine} m · ${running} still sliding` : `Wiped out at ${mine} m`
     if (phase === 'over') return `Over! ${mine} m`
     return `${mine} m`
   }
@@ -241,22 +162,7 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
     const toBoard = (distance: number): number => RUNNER_X + distance - camera
 
     const context = board.begin()
-    context.fillStyle = SKY
-    context.fillRect(0, 0, WIDTH, HEIGHT)
-    // Hills far off, going by slowly.
-    context.fillStyle = HILLS
-    for (let hill = -1; hill < 6; hill += 1) {
-      const x = hill * 240 - ((camera * 0.2) % 240)
-      context.beginPath()
-      context.moveTo(x, GROUND)
-      context.quadraticCurveTo(x + 120, GROUND - 110 - (hill % 2) * 30, x + 240, GROUND)
-      context.fill()
-    }
-    context.fillStyle = GROUND_COLOR
-    context.fillRect(0, GROUND, WIDTH, HEIGHT - GROUND)
-    context.fillStyle = '#24344c'
-    for (let mark = 0; mark < WIDTH + 80; mark += 80) context.fillRect(mark - (camera % 80), GROUND + 14, 30, 4)
-
+    drawScene(context, camera, now)
     if (course) {
       for (const obstacle of course.between(camera - RUNNER_X - 100, camera + WIDTH)) drawObstacle(context, obstacle, toBoard(obstacle.x), now)
     }
@@ -265,14 +171,15 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
     for (const [id, ghost] of ghosts) {
       const { state } = ghost.sim
       const step = state.crashedAt ?? state.step
-      drawRunner(context, toBoard(runDistance(step)), state.y, state.ducking, ctx.colorOf(id), runDistance(step), state.crashedAt !== null)
+      drawPenguin(context, toBoard(runDistance(step)), state.y, state.ducking, ctx.colorOf(id), runDistance(step), state.crashedAt !== null, now)
     }
     context.globalAlpha = 1
     if (sim) {
       const step = sim.state.crashedAt ?? sim.state.step
-      drawRunner(context, toBoard(runDistance(step)), sim.state.y, sim.state.ducking, ctx.colorOf(ctx.me.id), runDistance(step), sim.state.crashedAt !== null)
+      drawPenguin(context, toBoard(runDistance(step)), sim.state.y, sim.state.ducking, ctx.colorOf(ctx.me.id), runDistance(step), sim.state.crashedAt !== null, now)
     }
-    context.fillStyle = '#e8f4ff'
+    drawSnow(context, camera, now)
+    context.fillStyle = '#ffffff'
     context.font = '700 18px system-ui, sans-serif'
     context.textAlign = 'right'
     context.fillText(`${Math.floor(camera / RUN_UNITS_PER_METRE)} m`, WIDTH - 16, 30)

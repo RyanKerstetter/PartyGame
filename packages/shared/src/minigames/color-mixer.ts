@@ -23,8 +23,8 @@ const RgbSchema = z.tuple([Channel, Channel, Channel])
 export const colorMixer = defineMinigame({
   id: 'color-mixer',
   name: 'Color Mixer',
-  summary: 'Mix a colour with red, green and blue sliders to match the target. The closest match wins.',
-  controls: 'Drag the red, green and blue sliders until your colour matches the target, then lock it in.',
+  summary: 'Mix red, green and blue paint on your palette to match the smear of paint you are shown. The closest match wins.',
+  controls: 'Drag a paint up to add more of it, down to add less, until your smear matches the target smear above it, then lock it in. Hold Shift to drag slowly.',
   minPlayers: 1,
   maxPlayers: LOBBY_MAX_PLAYERS,
   tickHz: 0,

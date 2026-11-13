@@ -27,6 +27,8 @@ const PAD_KEYS: Readonly<Record<string, number>> = {
 // the player's presses, telling them at once if one is wrong. It sends their answer when they finish, slip, or run
 // out of time; the server's say on who is out comes in the result.
 // The pads are all alike: which is which is where it is and the note it plays.
+// A bar along the bottom shows how much of the time to repeat it is left, draining as it runs, red for the last few
+// seconds (when the ticks sound); when the player finishes or slips it stops, to show what they had left.
 // Sounds: each pad's own note as it lights or is pressed, ticks as time runs out, a blip for a sequence done, and a
 // buzzer for a mistake.
 export default defineClientMinigame(echoSequence, (ctx) => {
@@ -39,7 +41,12 @@ export default defineClientMinigame(echoSequence, (ctx) => {
     return pad
   })
   const progress = element('p', 'ep-progress', '')
-  ctx.root.append(element('div', 'mg-game', strip.element, banner, element('div', 'ep-main', element('div', 'ep-pads', ...pads), progress)))
+  const timeLeft = element('div', 'ep-time-left')
+  const timeBar = element('div', 'ep-time', timeLeft)
+  // The banner says the seconds left for anyone who cannot see the bar.
+  timeBar.setAttribute('aria-hidden', 'true')
+  ctx.root.append(element('div', 'mg-game', strip.element, banner,
+    element('div', 'ep-main', element('div', 'ep-pads', ...pads), progress), timeBar))
 
   let phase: Phase = 'waiting'
   let round = 0
@@ -87,8 +94,9 @@ export default defineClientMinigame(echoSequence, (ctx) => {
 
   const bannerText = (now: number): string => {
     if (phase === 'waiting') return 'Get ready…'
-    if (phase === 'out') return `You are out · round ${round}: ${sequence.length} long`
-    if (phase === 'watch') return `Round ${round}: watch and listen (${sequence.length})`
+    // The length, not the round number: the two are three apart, which is confusing next to each other.
+    if (phase === 'out') return `You are out · ${sequence.length} long`
+    if (phase === 'watch') return `Watch and listen: ${sequence.length} long`
     if (phase === 'repeat') return `Your turn! ${Math.max(0, Math.ceil((inputUntil - now) / 1000))} s`
     if (phase === 'passed') return 'Got it! Waiting for the others…'
     return 'Wrong!'
@@ -116,6 +124,8 @@ export default defineClientMinigame(echoSequence, (ctx) => {
     }
     if (phase === 'repeat') {
       const left = Math.ceil((inputUntil - now) / 1000)
+      timeLeft.style.transform = `scaleX(${Math.min(1, Math.max(0, (inputUntil - now) / inputMs))})`
+      timeBar.classList.toggle('is-low', left <= TICK_SECONDS)
       if (left <= TICK_SECONDS && left > 0 && left !== lastTick) {
         lastTick = left
         sfx.tick()
@@ -131,6 +141,10 @@ export default defineClientMinigame(echoSequence, (ctx) => {
       pad.classList.toggle('is-lit', lit === index || pressedRecently)
       pad.disabled = phase !== 'repeat'
     })
+    // Shown while repeating, and kept (stopped) once the player is done, to show what they had left.
+    timeBar.classList.toggle('is-shown', phase === 'repeat' || phase === 'passed' || phase === 'failed')
+    timeBar.classList.toggle('is-passed', phase === 'passed')
+    timeBar.classList.toggle('is-failed', phase === 'failed')
     const text = bannerText(now)
     if (banner.textContent !== text) banner.textContent = text
     const steps = phase === 'repeat' || phase === 'passed' || phase === 'failed' ? `${pressed.length} of ${sequence.length}` : ''
@@ -150,6 +164,8 @@ export default defineClientMinigame(echoSequence, (ctx) => {
           playing = data.players.includes(ctx.me.id)
           pressed.length = 0
           heardStep = -1
+          timeLeft.style.transform = 'scaleX(1)'
+          timeBar.classList.remove('is-low')
           phase = playing ? 'watch' : 'out'
           for (const player of ctx.players) if (data.players.includes(player.id)) strip.mark(player.id, '')
           return

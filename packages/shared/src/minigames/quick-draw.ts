@@ -7,8 +7,12 @@ import { defineMinigame, delivery, message } from '../minigame.js'
 // wait of a random length, then DRAW, and whoever fires first after it wins the round. Fire before DRAW and it is a
 // false start: the round goes to the other. The first to win QUICK_DRAW_WINS rounds wins the duel.
 //
-// A round is decided as soon as someone fires: QUICK_DRAW_GRACE_MS after the first shot reaches the server (in case
-// the other fired sooner but, further away, was heard later), or at once for a false start.
+// A round is decided as soon as someone fires and the other can no longer beat them, or at once for a false start. A
+// player further away (a higher ping) hears DRAW later and their shot takes longer to come back, so their shot reaches
+// the server later than a nearer player's with the same reaction. The server therefore does not decide on the first shot
+// to arrive: it works out when the other player's shot would have to arrive to beat it (see shotDeadlineMs), from how
+// long a message took there and back for that player this round (each page answers the round with `seen` the moment it
+// arrives), and waits until then.
 //
 // The tournament runs as Slingshot's does (packages/shared/src/bracket.ts): every duel of a round at once, with
 // everyone not in one watching. As in Split Second, each page times its own player, from the frame it showed DRAW on
@@ -28,9 +32,12 @@ export const QUICK_DRAW_PRESS_MS = 2_000
 export const QUICK_DRAW_MIN_REACTION_MS = 100
 // Allowance for timers on the two sides not firing exactly when asked.
 export const QUICK_DRAW_SLACK_MS = 250
-// How long after the first shot reaches the server a round is decided: a shot fired sooner can take a little longer
-// to arrive from a player further away.
+// How much longer than their round trip the server waits for a player's shot: a message does not take the same time
+// every time.
 export const QUICK_DRAW_GRACE_MS = 150
+// The longest round trip the server allows for, so that a player cannot hold a round up by answering slowly (or not at
+// all), and a very bad connection does not make everyone wait for it.
+export const QUICK_DRAW_MAX_RTT_MS = 1_000
 // How long a round's result is shown before the next; before a tournament round's first duel; and the bracket.
 export const QUICK_DRAW_RESULT_MS = 2_500
 export const QUICK_DRAW_INTRO_MS = 1_500
@@ -57,6 +64,9 @@ export const quickDraw = defineMinigame({
         early: z.boolean(),
         reactionMs: z.number().finite().nonnegative().max(60_000),
       }), delivery.acked),
+      // Sent as soon as a round (`duel`) arrives at a duellist's page. How long it takes to reach the server is how long
+      // a message takes to get there and back, which is how much later than a nearer player's their shot will be heard.
+      seen: message(z.object({ round: DuelRound }), delivery.acked),
     },
     toClient: {
       // The tournament so far and what is on (as in Slingshot): `version` says which is newest.
@@ -98,6 +108,16 @@ export const quickDraw = defineMinigame({
 // A wait in whole milliseconds, from the shortest to the longest.
 export function pickWait(random: () => number): number {
   return QUICK_DRAW_MIN_WAIT_MS + Math.floor(random() * (QUICK_DRAW_MAX_WAIT_MS - QUICK_DRAW_MIN_WAIT_MS + 1))
+}
+
+// How long after a round was sent the latest shot that could still beat a shot of `reactionMs` (fired by the other
+// player) can reach the server. DRAW is shown on a page one way trip after the round is sent, the shot made `reactionMs`
+// after that, and the shot comes back another way trip, so a player with the round trip `rttMs` is heard
+// `rttMs + drawMs + reactionMs` after it. `rttMs` is undefined if the page has not answered the round (it is then
+// allowed the most).
+export function shotDeadlineMs(rttMs: number | undefined, drawMs: number, reactionMs: number): number {
+  const rtt = Math.min(rttMs ?? QUICK_DRAW_MAX_RTT_MS, QUICK_DRAW_MAX_RTT_MS)
+  return rtt + drawMs + reactionMs + QUICK_DRAW_GRACE_MS
 }
 
 // Whether a press is a false start: before DRAW, or too soon after it to be a reaction.

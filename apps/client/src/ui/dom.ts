@@ -16,3 +16,15 @@ export function element<K extends keyof HTMLElementTagNameMap>(
   made.append(...children)
   return made
 }
+
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
+
+// An SVG element with its attributes.
+export function svgElement<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number> = {},
+): SVGElementTagNameMap[K] {
+  const made = document.createElementNS(SVG_NAMESPACE, tag)
+  for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, String(value))
+  return made
+}

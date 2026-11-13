@@ -8,13 +8,16 @@ import {
   QUICK_DRAW_BRACKET_MS,
   QUICK_DRAW_GRACE_MS,
   QUICK_DRAW_INTRO_MS,
+  QUICK_DRAW_MAX_RTT_MS,
   QUICK_DRAW_MAX_WAIT_MS,
   QUICK_DRAW_MIN_REACTION_MS,
   QUICK_DRAW_MIN_WAIT_MS,
   QUICK_DRAW_PRESS_MS,
   QUICK_DRAW_RESULT_MS,
+  QUICK_DRAW_SLACK_MS,
   QUICK_DRAW_WINS,
   roundWinner,
+  shotDeadlineMs,
 } from '../packages/shared/src/minigames/quick-draw.ts'
 import type { RunResults } from '../packages/shared/src/index.ts'
 import { FakeTimers } from './fixtures.ts'
@@ -58,9 +61,18 @@ function tournament(playerIds: string[]) {
   for (const id of playerIds) run.markReady(id)
   run.start()
   const latest = (type: string) => sent.filter((message) => message.type === type).at(-1)?.data
-  // On to DRAW of the duel's round on, as the server has it. Returns the round.
-  const toDraw = (): number => {
+  // On to DRAW of the duel's round on, as the server has it. Returns the round. Each page answers the round (`seen`) as
+  // it arrives, which the server hears a round trip after it sent it: `rtts` says how long that is for each player (20
+  // ms if not said, or null for a page that never answers). A shot, then, reaches the server `rtt + reaction` after DRAW.
+  const toDraw = (rtts: Record<string, number | null> = {}): number => {
     const duel = sent.filter((message) => message.type === 'duel').at(-1)!
+    const answers = playerIds
+      .flatMap((id) => (rtts[id] === null ? [] : [[id, rtts[id] ?? 20] as const]))
+      .sort((a, b) => a[1] - b[1])
+    for (const [id, rtt] of answers) {
+      timers.advance(Math.max(0, duel.at + rtt - timers.now()))
+      run.receive(id, 'seen', { round: duel.data.round })
+    }
     timers.advance(Math.max(0, duel.at + duel.data.readyMs + duel.data.waitMs - timers.now()))
     return duel.data.round
   }
@@ -109,19 +121,105 @@ test('a round is decided just after the first shot, without waiting for the othe
 test('a shot fired sooner but heard a moment later still wins', () => {
   const { run, timers, latest, toDraw } = tournament(['ann', 'bob'])
   timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
-  const round = toDraw()
-  timers.advance(320)
+  const round = toDraw({ ann: 20, bob: 100 })
+  // Ann reacts in 290 ms and is heard 310 ms after DRAW; Bob, further away, reacts in 230 and is heard at 330.
+  timers.advance(310)
   run.receive('ann', 'press', { round, early: false, reactionMs: 290 })
-  timers.advance(QUICK_DRAW_GRACE_MS - 50)
+  timers.advance(20)
   run.receive('bob', 'press', { round, early: false, reactionMs: 230 })
   assert.equal(latest('result').winner, 'bob')
+})
+
+test('a high ping is no disadvantage: the quicker reaction wins, however much later it is heard', () => {
+  const { run, timers, latest, toDraw, results } = tournament(['ann', 'bob'])
+  timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
+  const round = toDraw({ ann: 20, bob: 400 })
+  // Ann is heard 270 ms after DRAW. Bob, 380 ms further away, is heard at 640 ms: long after a fixed wait would have
+  // given the round to Ann, though he reacted 10 ms quicker.
+  timers.advance(270)
+  run.receive('ann', 'press', { round, early: false, reactionMs: 250 })
+  timers.advance(QUICK_DRAW_GRACE_MS + 100)
+  assert.equal(results(), 0, 'Bob could still be quicker')
+  timers.advance(640 - 270 - QUICK_DRAW_GRACE_MS - 100)
+  run.receive('bob', 'press', { round, early: false, reactionMs: 240 })
+  assert.equal(latest('result').winner, 'bob')
+  const reaction = (playerId: string) => latest('result').shots.find((shot: { playerId: string }) => shot.playerId === playerId).reactionMs
+  assert.deepEqual([reaction('ann'), reaction('bob')], [250, 240])
+})
+
+test('how long a shot can be waited for is the other\'s round trip, DRAW, the reaction and the grace, at most the longest', () => {
+  assert.equal(shotDeadlineMs(100, 3_000, 250), 100 + 3_000 + 250 + QUICK_DRAW_GRACE_MS)
+  assert.equal(shotDeadlineMs(undefined, 3_000, 250), QUICK_DRAW_MAX_RTT_MS + 3_000 + 250 + QUICK_DRAW_GRACE_MS)
+  assert.equal(shotDeadlineMs(QUICK_DRAW_MAX_RTT_MS * 5, 3_000, 250), QUICK_DRAW_MAX_RTT_MS + 3_000 + 250 + QUICK_DRAW_GRACE_MS)
+})
+
+test('equal reactions are a tie whatever the pings, not a win for the nearer player', () => {
+  const { run, timers, latest, toDraw } = tournament(['ann', 'bob'])
+  timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
+  const round = toDraw({ ann: 20, bob: 400 })
+  timers.advance(270)
+  run.receive('ann', 'press', { round, early: false, reactionMs: 250 })
+  timers.advance(380)
+  run.receive('bob', 'press', { round, early: false, reactionMs: 250 })
+  assert.equal(latest('result').winner, null)
+  assert.deepEqual(latest('result').score, [0, 0])
+})
+
+test('a player is not kept waiting for one who is nearer and has not fired', () => {
+  const { run, timers, latest, toDraw, results } = tournament(['ann', 'bob'])
+  timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
+  const round = toDraw({ ann: 400, bob: 20 })
+  // Ann is heard 650 ms after DRAW. By then, a nearer Bob who had reacted quicker than her 250 ms would have been heard.
+  timers.advance(650)
+  run.receive('ann', 'press', { round, early: false, reactionMs: 250 })
+  assert.equal(results(), 1)
+  assert.equal(latest('result').winner, 'ann')
+})
+
+test('the other is waited for as long as a shot of theirs could still be on its way, and no longer', () => {
+  const { run, timers, latest, toDraw, results } = tournament(['ann', 'bob'])
+  timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
+  const round = toDraw({ ann: 20, bob: 100 })
+  timers.advance(270)
+  run.receive('ann', 'press', { round, early: false, reactionMs: 250 })
+  // Bob, a round trip of 100 ms away, would have to be heard by 100 + 250 + grace after DRAW to have been quicker.
+  timers.advance(100 + 250 + QUICK_DRAW_GRACE_MS - 270 - 1)
+  assert.equal(results(), 0)
+  timers.advance(1)
+  assert.equal(results(), 1)
+  assert.equal(latest('result').winner, 'ann')
+})
+
+test('a page that has not answered the round, or answers very late, is waited for only as long as the longest allowed', () => {
+  for (const bob of [null, 2_500]) {
+    const { run, timers, latest, toDraw, results } = tournament(['ann', 'bob'])
+    timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
+    const round = toDraw({ ann: 20, bob })
+    timers.advance(270)
+    run.receive('ann', 'press', { round, early: false, reactionMs: 250 })
+    timers.advance(QUICK_DRAW_MAX_RTT_MS + 250 + QUICK_DRAW_GRACE_MS - 270 - 1)
+    assert.equal(results(), 0, `bob ${bob}`)
+    timers.advance(1)
+    assert.equal(results(), 1, `bob ${bob}`)
+    assert.equal(latest('result').winner, 'ann')
+  }
+})
+
+test('a false start still gives the round away at once, whatever the pings', () => {
+  const { run, timers, latest, toDraw } = tournament(['ann', 'bob'])
+  timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
+  const round = toDraw({ ann: 20, bob: 400 })
+  timers.advance(270)
+  run.receive('ann', 'press', { round, early: false, reactionMs: 250 })
+  run.receive('bob', 'press', { round, early: true, reactionMs: 0 })
+  assert.equal(latest('result').winner, 'ann')
 })
 
 test('a round where nobody fires is played again, and a shot the server hears before DRAW is a false start', () => {
   const { run, timers, latest, toDraw } = tournament(['ann', 'bob'])
   timers.advance(QUICK_DRAW_BRACKET_MS + QUICK_DRAW_INTRO_MS)
   const first = toDraw()
-  timers.advance(QUICK_DRAW_PRESS_MS + 1_000)
+  timers.advance(QUICK_DRAW_PRESS_MS + QUICK_DRAW_SLACK_MS * 2 + QUICK_DRAW_MAX_RTT_MS)
   assert.deepEqual([latest('result').round, latest('result').winner, latest('result').score], [first, null, [0, 0]])
   timers.advance(QUICK_DRAW_RESULT_MS)
   const second = latest('duel').round
