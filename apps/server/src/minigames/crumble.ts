@@ -4,20 +4,22 @@ import {
   CRUMBLE_MAX_MS,
   CRUMBLE_TILES,
   crumble,
+  footTiles,
   rankCrumble,
   spawnTiles,
   stepCrumble,
-  tileAt,
   tileCenter,
   type Vector,
 } from '../../../../packages/shared/src/minigames/crumble.js'
+import { InputWatch } from '../input-watch.js'
 import { defineServerMinigame } from '../minigame.js'
 
 // `seq` and `appliedMs` say how far the server has got through the player's inputs, for their page's prediction.
 type Runner = { position: Vector; direction: Vector; seq: number; appliedMs: number; fellAt: number | null }
 
 // Crumble on the server, which decides everything: it moves everyone on its tick, starts each tile's fall when
-// someone first steps on it, and drops whoever is on a tile that has fallen.
+// someone first steps on it (a foot over several tiles steps on them all), and drops whoever has nothing left under
+// their foot.
 export default defineServerMinigame(crumble, (ctx) => {
   const spawns = spawnTiles(ctx.players.length, ctx.random)
   const runners = new Map<string, Runner>(ctx.players.map((player, index) => [
@@ -29,6 +31,9 @@ export default defineServerMinigame(crumble, (ctx) => {
   const endsAt = CRUMBLE_COUNTDOWN_MS + CRUMBLE_MAX_MS
   // Alone, play goes on until the player falls; together, until one is left.
   const enoughLeft = ctx.players.length > 1 ? 1 : 0
+  // A page that goes quiet (a tab in the background) has stopped walking, whatever its last input said.
+  const watch = new InputWatch()
+  const idle: Vector = { x: 0, y: 0 }
 
   const hasFallen = (tile: number, now: number): boolean => {
     const at = steppedOn[tile]
@@ -41,6 +46,7 @@ export default defineServerMinigame(crumble, (ctx) => {
     message(playerId, message) {
       const runner = runners.get(playerId)
       if (!runner || runner.fellAt !== null || message.type !== 'input') return
+      watch.hear(playerId, ctx.now())
       // The same input comes many times (it is a stream), and an older one can arrive after a newer.
       const { seq, x, y } = message.data
       if (seq <= runner.seq) return
@@ -56,14 +62,16 @@ export default defineServerMinigame(crumble, (ctx) => {
       const at = Math.round(now)
       // The tiles everyone starts on are stood on from the moment play starts, not from the first tick after.
       const steppedAt = now - dtMs < CRUMBLE_COUNTDOWN_MS ? CRUMBLE_COUNTDOWN_MS : at
-      for (const runner of standing()) {
+      for (const [id, runner] of runners) {
+        if (runner.fellAt !== null) continue
         if (ms > 0) {
-          runner.position = stepCrumble(runner.position, runner.direction, ms)
+          runner.position = stepCrumble(runner.position, watch.stale(id, now) ? idle : runner.direction, ms)
           runner.appliedMs += ms
         }
-        const tile = tileAt(runner.position)
-        if (hasFallen(tile, now)) runner.fellAt = at
-        else steppedOn[tile] ??= steppedAt
+        // Held up by every tile under the foot: only when all of them have gone do they fall. All of them are stepped on.
+        const tiles = footTiles(runner.position)
+        if (tiles.every((tile) => hasFallen(tile, now))) runner.fellAt = at
+        else for (const tile of tiles) steppedOn[tile] ??= steppedAt
       }
       if (now >= endsAt || standing().length <= enoughLeft) {
         const endedAt = Math.round(Math.min(now, endsAt))

@@ -9,18 +9,15 @@ import { defineMinigame, delivery, message } from '../minigame.js'
 //
 // The tournament runs as Slingshot's does (packages/shared/src/bracket.ts): every match of a round at once, with
 // everyone not in one watching. Each page streams how many times its player has clicked this match (a count, so a lost
-// message loses nothing), and the server moves the rope by the difference: no more than TUG_MAX_RATE clicks a second
-// are counted, so holding a key or a script does no better than a quick hand. Each page moves the rope by its own
-// clicks the moment they are made, and the server's count catches up.
+// message loses nothing), and the server moves the rope by the difference. Every click counts, however fast: there is no
+// limit on the rate (a page only counts mouse clicks, not keys, so holding a key down does nothing). Each page moves the
+// rope by its own clicks the moment they are made, and the server's count catches up.
 
 export const TUG_WIDTH = 900
 export const TUG_HEIGHT = 400
 // How far the ribbon has to go from the middle to win, and how far each click pulls it.
 export const TUG_WIN = 100
 export const TUG_PULL = 3
-// The most clicks a second that count, and a few more allowed in a burst.
-export const TUG_MAX_RATE = 16
-export const TUG_BURST = 3
 export const TUG_MATCH_MS = 30_000
 export const TUG_COUNTDOWN_MS = 3_000
 export const TUG_BRACKET_MS = 6_000
@@ -35,7 +32,7 @@ export const tugOfWar = defineMinigame({
   id: 'tug-of-war',
   name: 'Tug of War',
   summary: 'Knockout tournament: click faster than your opponent to pull the rope your way. Past your line, you win.',
-  controls: 'Click (or press Space) as fast as you can. Each one pulls the rope a little towards you.',
+  controls: 'Click the mouse as fast as you can (only mouse clicks count). Each one pulls the rope a little towards you.',
   minPlayers: 2,
   maxPlayers: LOBBY_MAX_PLAYERS,
   tickHz: 30,
@@ -74,11 +71,6 @@ export const tugOfWar = defineMinigame({
 // either way.
 export function ropeOf(pulls: readonly [number, number]): number {
   return Math.max(-TUG_WIN, Math.min(TUG_WIN, (pulls[1] - pulls[0]) * TUG_PULL))
-}
-
-// The most clicks that can count `ms` into a match.
-export function clickCap(ms: number): number {
-  return Math.floor((Math.max(0, ms) / 1000) * TUG_MAX_RATE) + TUG_BURST
 }
 
 // Who has won a match, if anyone: past their line, or, at the end of time, on their side (level, whoever clicked

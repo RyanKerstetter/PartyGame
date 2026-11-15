@@ -463,6 +463,23 @@ export const sfx = {
     sound.tone({ frequency: 70, to: 52, wave: 'sawtooth', ms: 700, volume: 0.12, lowpass: 280 })
   },
 
+  // ---------------------------------------------------------------- Crossfire
+
+  // A beam fires: a quick laser zap, down in pitch with a crackle. A quieter one for everyone else's.
+  zap(level = 1) {
+    sound.tone({ frequency: 1900, to: 240, wave: 'sawtooth', ms: 260, volume: 0.2 * level, lowpass: 3200 })
+    sound.noise({ filter: 'bandpass', frequency: 3200, to: 900, q: 1.2, ms: 220, volume: 0.16 * level })
+  },
+  // Someone is hit by a beam: a short burst.
+  zapHit() {
+    sound.noise({ filter: 'lowpass', frequency: 2400, to: 200, ms: 320, volume: 0.3 })
+    sound.tone({ frequency: 260, to: 60, wave: 'square', ms: 280, volume: 0.18, lowpass: 900 })
+  },
+  // A player's spot is placed: a soft blip.
+  place() {
+    sound.tone({ frequency: 520, to: 700, wave: 'triangle', ms: 70, volume: 0.14 })
+  },
+
   // ---------------------------------------------------------------- Dodge Run
 
   // A jump: a springy boing.

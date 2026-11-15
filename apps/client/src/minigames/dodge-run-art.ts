@@ -7,8 +7,9 @@ import {
 
 // How Dodge Run looks: a penguin on an ice floe, at dusk under the northern lights. The course is the same
 // (packages/shared/src/minigames/dodge-run.ts): a penguin stands and jumps, or ducks by belly-sliding; the low and
-// tall barriers are seals, the wide one a crack in the ice, and the two that fly are seagulls (a low one swooping in,
-// to slide under, and a high one gliding over, to stay under). What is drawn fills the box the course collides with.
+// tall barriers are seals, the wide one a crack in the ice, and the ones that fly are seagulls (a low one swooping in,
+// to slide under; a pair of them, one above the other, that cannot be jumped, only slid under; and a high one gliding
+// over, to stay under). What is drawn fills the box the course collides with.
 
 export const WIDTH = 960
 export const HEIGHT = 320
@@ -22,9 +23,13 @@ const WATER = '#0c2a46'
 const PENGUIN = '#1b2230'
 const BELLY = '#f4f7fa'
 const ORANGE = '#f29b2d'
-const SEAL = '#8f99a6'
-const SEAL_BELLY = '#d3dae2'
-const SEAL_SPOT = '#6c7684'
+// Seals are a warm brown with a dark edge and a light belly: nothing else in the picture is that colour, so they stand out
+// against the pale ice, the blue sea and the grey icebergs behind.
+const SEAL = '#9a5f3a'
+const SEAL_BELLY = '#f0d9b0'
+const SEAL_SPOT = '#5c3520'
+// A thin soft edge, like the seagulls' (GULL_EDGE below): the seals' colours are what make them stand out.
+const SEAL_EDGE = 'rgb(36 19 12 / 60%)'
 const GULL = '#f4f7fa'
 const GULL_WING = '#c4cfdb'
 const GULL_TIP = '#2a3340'
@@ -35,14 +40,14 @@ const INK = '#10151f'
 
 type Context = CanvasRenderingContext2D
 
-const blob = (context: Context, x: number, y: number, radiusX: number, radiusY: number, fill: string, tilt = 0, outline?: string): void => {
+const blob = (context: Context, x: number, y: number, radiusX: number, radiusY: number, fill: string, tilt = 0, outline?: string, outlineWidth = 1): void => {
   context.fillStyle = fill
   context.beginPath()
   context.ellipse(x, y, radiusX, radiusY, tilt, 0, Math.PI * 2)
   context.fill()
   if (outline) {
     context.strokeStyle = outline
-    context.lineWidth = 1
+    context.lineWidth = outlineWidth
     context.stroke()
   }
 }
@@ -92,16 +97,17 @@ export function drawScene(context: Context, camera: number, now: number): void {
     context.fill()
   })
   context.globalAlpha = 1
-  // The sea far off, with icebergs on it: two layers, the nearer going by faster.
+  // The sea far off, with icebergs on it: two layers, the nearer going by faster. Their feet are below the edge of the
+  // floe (the floe is drawn over them), the nearer ones further down, so they sit behind it rather than hovering above.
   context.fillStyle = '#2a6a94'
   context.fillRect(0, GROUND - 42, WIDTH, 42)
-  for (const [speed, size, color, shade, gap] of [[0.1, 0.55, '#7fb0cc', '#5e93b3', 280], [0.26, 0.9, '#cfe9f5', '#9cc7dc', 380]] as const) {
+  for (const [speed, size, color, shade, gap, sunk] of [[0.1, 0.55, '#7fb0cc', '#5e93b3', 280, 4], [0.26, 0.9, '#cfe9f5', '#9cc7dc', 380, 14]] as const) {
     const scrolled = camera * speed
     const first = Math.floor(scrolled / gap)
     for (let tile = first - 1; tile < first + WIDTH / gap + 2; tile += 1) {
       // Each tile has its own size, whichever is on the screen.
       const variety = 0.8 + ((tile * 7 + 100) % 3) * 0.22
-      iceberg(context, tile * gap - scrolled, GROUND - 6, size * variety, color, shade)
+      iceberg(context, tile * gap - scrolled, GROUND + sunk, size * variety, color, shade)
     }
   }
   // The floe: its snowy top, and its face going down into the water.
@@ -236,19 +242,24 @@ function seal(context: Context, x: number, width: number, height: number, rearin
   const cx = x + width / 2
   const base = GROUND
   if (rearing) blob(context, cx, base, 17, 4.5, WATER)
+  // A shadow on the ice, so it is standing on it. Not under the big one, which is up out of a hole: the hole is
+  // under it, and a see-through shadow over the hole looked like a smudge.
+  if (!rearing) blob(context, cx, base + 1, width * 0.75, 4, 'rgb(15 35 60 / 38%)')
   const bodyHeight = rearing ? 26 : 19
   const bodyWidth = width / 2
-  blob(context, cx, base - bodyHeight + (rearing ? 2 : 0), bodyWidth, bodyHeight, SEAL)
+  blob(context, cx, base - bodyHeight + (rearing ? 2 : 0), bodyWidth, bodyHeight, SEAL, 0, SEAL_EDGE)
   blob(context, cx - 2, base - bodyHeight * 0.8, bodyWidth * 0.62, bodyHeight * 0.7, SEAL_BELLY)
+  // A pale shine along its back.
+  blob(context, cx + 3, base - bodyHeight * 1.55, bodyWidth * 0.45, 1.8, 'rgb(255 236 205 / 55%)', -0.25)
   // Spots on its back, and a flipper at its side.
   for (const [dx, dy, size] of [[5, 0.55, 1.8], [7, 0.95, 1.5], [3, 1.3, 1.6]] as const) blob(context, cx + dx, base - bodyHeight * dy, size, size, SEAL_SPOT)
   blob(context, cx + 1, base - bodyHeight * 0.75, 2.6, bodyHeight * 0.38, SEAL_SPOT, -0.35)
   const headY = base - height + 9.5
-  blob(context, cx - 1, headY, 9.5, 9.5, SEAL)
-  blob(context, cx - 8, headY + 2.5, 5.5, 4, SEAL_BELLY)
+  blob(context, cx - 1, headY, 9.5, 9.5, SEAL, 0, SEAL_EDGE)
+  blob(context, cx - 8, headY + 2.5, 5.5, 4, SEAL_BELLY, 0, SEAL_EDGE)
   blob(context, cx - 12, headY + 1, 1.7, 1.5, INK)
   blob(context, cx - 3, headY - 3, 1.8, 1.8, INK)
-  context.strokeStyle = INK
+  context.strokeStyle = SEAL_EDGE
   context.lineWidth = 1
   context.beginPath()
   for (const slant of [-3, 0, 3]) {
@@ -257,7 +268,7 @@ function seal(context: Context, x: number, width: number, height: number, rearin
   }
   context.stroke()
   // A flipper on the ice.
-  blob(context, cx + width * 0.35, base - 5, 6, 2.8, SEAL, -0.3)
+  blob(context, cx + width * 0.35, base - 5, 6, 2.8, SEAL, -0.3, SEAL_EDGE)
 }
 
 // A crack across the ice: its lips heaved up either side of a dark gap down into the ice.
@@ -284,12 +295,13 @@ function crack(context: Context, x: number, width: number, height: number): void
 
 // A seagull in a box `width` by `height` whose top is at `top`, facing left: swooping in low, nose down and flapping
 // hard, or gliding high with slow beats.
-function gull(context: Context, x: number, top: number, width: number, height: number, now: number, swooping: boolean): void {
+function gull(context: Context, x: number, top: number, width: number, height: number, now: number, swooping: boolean, scale = 1): void {
   const cx = x + width / 2
   const cy = top + height / 2
   const flap = Math.sin(now / (swooping ? 70 : 170) + x * 0.05)
   context.save()
   context.translate(cx, cy)
+  context.scale(scale, scale)
   if (swooping) context.rotate(-0.28)
   const wing = (reach: number, color: string): void => {
     const tipX = 8 + reach * 3
@@ -335,6 +347,13 @@ export function drawObstacle(context: Context, obstacle: Obstacle, x: number, no
     case 'wide':
       crack(context, x, obstacle.width, obstacle.height)
       return
+    case 'flock': {
+      // Two swooping gulls, one above the other (beating out of step), filling the box between them.
+      const each = obstacle.height / 2
+      gull(context, x, GROUND - obstacle.y - each, obstacle.width, each, now, true, 1.2)
+      gull(context, x + 4, GROUND - obstacle.y - obstacle.height, obstacle.width, each, now + 130, true, 1.2)
+      return
+    }
     case 'drone':
     case 'high':
       gull(context, x, GROUND - obstacle.y - obstacle.height, obstacle.width, obstacle.height, now, obstacle.kind === 'drone')

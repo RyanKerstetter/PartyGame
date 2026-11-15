@@ -9,6 +9,7 @@ import {
   CIRCUIT_LAPS,
   CIRCUIT_MAX_MS,
   CIRCUIT_WIDTH,
+  draftOf,
   lapOf,
   stepCar,
   TRACK,
@@ -42,6 +43,9 @@ function lerpAngle(from: number, to: number, t: number): number {
   return from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * t
 }
 
+// A car going straight on for `seconds`.
+const movedOn = (car: Car, seconds: number): Car => ({ ...car, x: car.x + car.vx * seconds, y: car.y + car.vy * seconds })
+
 const carFrom = (state: CarState): Car => ({
   x: state.x,
   y: state.y,
@@ -56,13 +60,16 @@ const carFrom = (state: CarState): Car => ({
 // Chaos Circuit on the page. Its own car is predicted, as in Coin Rush, from the newest snapshot and every input since,
 // so it answers the keys at once; crashes with other cars come from the server and are eased in. Everyone else is
 // drawn a moment behind the snapshots.
+// Drafting: the prediction takes the slipstream from where the other cars were in that snapshot (going on in a
+// straight line), as the server takes it from where they are. The slipstream itself is not drawn: a car in one (the
+// page's own, or anyone's as the server has it) shows streaks past it, and the banner says so for the page's own.
 // Sounds: the countdown and GO, an engine that follows the car's speed, a crunch when it crashes into another car and
 // a thud into the barrier, a chime each lap and a bell for the last, and a fanfare at the finish.
 export default defineClientMinigame(chaosCircuit, (ctx) => {
   const strip = createPlayerStrip(ctx.players, ctx.colorOf, ctx.me.id)
   const banner = element('p', 'mg-banner', 'Get ready…')
   const area = element('div', 'mg-area')
-  const hint = element('p', 'mg-hint', 'W/↑ accelerate · S/↓ brake and reverse · A/D or ←/→ steer')
+  const hint = element('p', 'mg-hint', 'W/↑ accelerate · S/↓ brake and reverse · A/D or ←/→ steer · tuck in right behind a car to draft')
   ctx.root.append(element('div', 'mg-game', strip.element, banner, area, hint))
   const board = createBoard(area, CIRCUIT_WIDTH, CIRCUIT_HEIGHT)
 
@@ -89,8 +96,17 @@ export default defineClientMinigame(chaosCircuit, (ctx) => {
     if (!progress) return undefined
     const start = goAt()
     if (over || progress.finishedAt !== null || start === undefined) return carFrom(progress)
-    return inputs.predict(carFrom(progress), progress, now, (car, input, ms) => stepCar(car, input, ms), start, start + CIRCUIT_MAX_MS)
+    // Everyone else as the snapshot had them, to go on from there as the prediction does.
+    const others = othersOf(snapshot)
+    let seconds = 0
+    return inputs.predict(carFrom(progress), progress, now, (car, input, ms) => {
+      const draft = draftOf(car, others.map((other) => movedOn(other, seconds + ms / 2000)))
+      seconds += ms / 1000
+      return stepCar(car, input, ms, undefined, draft)
+    }, start, start + CIRCUIT_MAX_MS)
   }
+
+  const othersOf = (snapshot: Timed<State>): Car[] => snapshot.state.cars.filter((car) => car.id !== ctx.me.id).map(carFrom)
 
   // Everyone's place now: those finished by when, then the rest by how far round.
   const placeOf = (cars: readonly CarState[], myProgress: number): number => {
@@ -164,7 +180,27 @@ export default defineClientMinigame(chaosCircuit, (ctx) => {
     context.fillText(ctx.nameOf(id), x, y - 20)
   }
 
-  const bannerText = (now: number, me: CarState | undefined, myProgress: number, place: number): string => {
+  // Streaks rushing back past a car in a slipstream: more of them, and brighter, the more it is helped.
+  const drawDraftStreaks = (context: CanvasRenderingContext2D, x: number, y: number, angle: number, strength: number, now: number): void => {
+    context.save()
+    context.translate(x, y)
+    context.rotate(angle)
+    context.lineCap = 'round'
+    context.lineWidth = 2
+    context.strokeStyle = `rgb(255 255 255 / ${Math.round(25 + strength * 55)}%)`
+    for (let line = 0; line < 7; line += 1) {
+      const lane = ((line * 3) % 7 - 3) * 6
+      const phase = (now / 240 + line * 0.31) % 1
+      const front = CAR_LENGTH / 2 + 6 - phase * (CAR_LENGTH + 46)
+      context.beginPath()
+      context.moveTo(front, lane)
+      context.lineTo(front - 8 - strength * 14, lane)
+      context.stroke()
+    }
+    context.restore()
+  }
+
+  const bannerText = (now: number, me: CarState | undefined, myProgress: number, place: number, drafting: boolean): string => {
     const start = goAt()
     if (start === undefined) return 'Get ready…'
     if (now < start) return `Get ready… ${countdownNumber(start - now)}`
@@ -173,7 +209,7 @@ export default defineClientMinigame(chaosCircuit, (ctx) => {
     }
     if (over) return 'Over!'
     const players = snapshots.newest?.state.cars.length ?? 1
-    return `Lap ${lapOf(myProgress)} of ${CIRCUIT_LAPS}${players > 1 ? ` · ${placeName(place)}` : ''}`
+    return `Lap ${lapOf(myProgress)} of ${CIRCUIT_LAPS}${players > 1 ? ` · ${placeName(place)}` : ''}${drafting ? ' · Drafting!' : ''}`
   }
 
   const stopAnimating = animate((frameTime) => {
@@ -209,7 +245,12 @@ export default defineClientMinigame(chaosCircuit, (ctx) => {
 
     const cars = newest?.state.cars ?? []
     const myProgress = me?.progress ?? progress?.progress ?? 0
-    const text = bannerText(now, progress, myProgress, placeOf(cars, myProgress))
+    // How much slipstream the page's car is in (for the pictures): from the others as the newest snapshot had them,
+    // gone on to now. A car that has finished, or the game being over, has none.
+    const racing = start !== undefined && now >= start && !over && progress?.finishedAt === null
+    const sinceSnapshot = newest ? Math.min(0.5, Math.max(0, (now - newest.serverTime) / 1000)) : 0
+    const myDraft = racing && me && newest ? draftOf(me, othersOf(newest).map((other) => movedOn(other, sinceSnapshot))) : 0
+    const text = bannerText(now, progress, myProgress, placeOf(cars, myProgress), myDraft > 0.15)
     if (banner.textContent !== text) banner.textContent = text
 
     const context = board.begin()
@@ -217,16 +258,22 @@ export default defineClientMinigame(chaosCircuit, (ctx) => {
     context.font = '600 12px system-ui, sans-serif'
     context.textAlign = 'center'
     const around = snapshots.around(now - INTERPOLATION_MS)
+    const drawnMe = me && correction.apply(me)
     if (around) {
       for (const car of around.after.state.cars) {
         if (car.id === ctx.me.id) continue
         const was = around.before.state.cars.find((candidate) => candidate.id === car.id) ?? car
-        drawCar(context, car.id, lerp(was.x, car.x, around.t), lerp(was.y, car.y, around.t), lerpAngle(was.angle, car.angle, around.t), false)
+        const x = lerp(was.x, car.x, around.t)
+        const y = lerp(was.y, car.y, around.t)
+        const angle = lerpAngle(was.angle, car.angle, around.t)
+        drawCar(context, car.id, x, y, angle, false)
+        // Someone in a slipstream (as the server has it) shows streaks too.
+        if (car.draft > 0.1 && car.finishedAt === null) drawDraftStreaks(context, x, y, angle, car.draft, now)
       }
     }
-    if (me) {
-      const at = correction.apply(me)
-      drawCar(context, ctx.me.id, at.x, at.y, me.angle, true)
+    if (me && drawnMe) {
+      drawCar(context, ctx.me.id, drawnMe.x, drawnMe.y, me.angle, true)
+      if (myDraft > 0.05) drawDraftStreaks(context, drawnMe.x, drawnMe.y, me.angle, myDraft, now)
     }
   })
 

@@ -4,7 +4,9 @@ import { defineMinigame, delivery, message, rankStandings, type Standing } from 
 
 // Crumble: everyone starts somewhere random on a floor of tiles. A tile falls a fixed time after anyone first steps on
 // it, so nobody can stand still, but anyone can go as slowly as that allows. Step onto a tile that has fallen (or
-// stay on one until it does) and you fall. The last one standing wins; the rest by how long they lasted.
+// stay on one until it does) and you fall: you are held up by whatever is under your middle (`footTiles`, a little
+// square, so crossing a corner needs getting near it, not exactly on it). The last one standing wins; the rest by how
+// long they lasted.
 //
 // The netcode is Coin Rush's (server-authoritative movement, input streamed with `seq`, snapshots after ticks, the
 // page predicting its own player). The floor goes in each snapshot: which tiles have fallen, and when each one that
@@ -19,6 +21,11 @@ export const CRUMBLE_TILES = CRUMBLE_COLUMNS * CRUMBLE_ROWS
 // Units a second: a tile crossed in a quarter of a second.
 export const CRUMBLE_SPEED = 160
 export const CRUMBLE_PLAYER_RADIUS = 12
+// What holds a player up is a square this far either way of their middle (a little smaller than their disc): they fall
+// only when every tile it is over has fallen, and it starts the fall of every tile it is over. So going across a corner
+// between two tiles whose neighbours have gone does not take going exactly through the corner, only within a few units
+// of it, while a player on the edge of a tile spends the tile beside it too.
+export const CRUMBLE_FOOT = 8
 // How long after it is first stepped on a tile falls.
 export const CRUMBLE_FALL_MS = 1_000
 export const CRUMBLE_COUNTDOWN_MS = 3_000
@@ -77,6 +84,20 @@ export function tileAt(position: Vector): number {
   const column = clamp(Math.floor(position.x / CRUMBLE_TILE), 0, CRUMBLE_COLUMNS - 1)
   const row = clamp(Math.floor(position.y / CRUMBLE_TILE), 0, CRUMBLE_ROWS - 1)
   return row * CRUMBLE_COLUMNS + column
+}
+
+// The tiles a player's foot is over: one, or two when it is across an edge between tiles, or four at a corner. The
+// tile under their middle is always one of them.
+export function footTiles(position: Vector): number[] {
+  const firstColumn = clamp(Math.floor((position.x - CRUMBLE_FOOT) / CRUMBLE_TILE), 0, CRUMBLE_COLUMNS - 1)
+  const lastColumn = clamp(Math.floor((position.x + CRUMBLE_FOOT) / CRUMBLE_TILE), 0, CRUMBLE_COLUMNS - 1)
+  const firstRow = clamp(Math.floor((position.y - CRUMBLE_FOOT) / CRUMBLE_TILE), 0, CRUMBLE_ROWS - 1)
+  const lastRow = clamp(Math.floor((position.y + CRUMBLE_FOOT) / CRUMBLE_TILE), 0, CRUMBLE_ROWS - 1)
+  const tiles: number[] = []
+  for (let row = firstRow; row <= lastRow; row += 1) {
+    for (let column = firstColumn; column <= lastColumn; column += 1) tiles.push(row * CRUMBLE_COLUMNS + column)
+  }
+  return tiles
 }
 
 export function tileCenter(tile: number): Vector {

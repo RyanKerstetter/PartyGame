@@ -1,6 +1,5 @@
 import { champion, currentRound, isBye, type Bracket } from '../../../../packages/shared/src/bracket.ts'
 import {
-  clickCap,
   ropeOf,
   TUG_BRACKET_MS,
   TUG_HEIGHT,
@@ -13,7 +12,7 @@ import type { SnapshotOut, ToClient } from '../../../../packages/shared/src/inde
 import { sfx } from '../sound.ts'
 import { renderBracket } from '../ui/bracket.ts'
 import { element } from '../ui/dom.ts'
-import { animate, countdownBeeps, countdownNumber, createBoard, createHeldKeys } from './kit.ts'
+import { animate, countdownBeeps, countdownNumber, createBoard } from './kit.ts'
 import { defineClientMinigame } from './minigame-client.ts'
 import { lerp, SnapshotBuffer } from './snapshots.ts'
 
@@ -46,8 +45,8 @@ const RIBBON = '#e5484d'
 const SKIN = '#e0b48a'
 
 // Tug of War on the page. During a round it shows the player's own match (turned so they pull to the left), or one
-// they choose to watch; between rounds, the bracket. The page's own clicks move the rope at once (counted no faster
-// than the server will count them), and the other player's come from the snapshots.
+// they choose to watch; between rounds, the bracket. The page's own clicks (mouse clicks only, at any rate) move the
+// rope at once, and the other player's come from the snapshots.
 // Sounds: a bracket chime, the countdown and GO, a tug for each of the player's clicks, ticks in the last seconds, a
 // splash as the loser is pulled into the mud, and the end of the player's match (a fanfare, or an "aww").
 export default defineClientMinigame(tugOfWar, (ctx) => {
@@ -55,7 +54,7 @@ export default defineClientMinigame(tugOfWar, (ctx) => {
   const tabs = element('div', 'mg-tabs')
   tabs.hidden = true
   const area = element('div', 'mg-area')
-  const hint = element('p', 'mg-hint', 'Click (or press Space) as fast as you can to pull the ribbon past your line.')
+  const hint = element('p', 'mg-hint', 'Click the mouse as fast as you can to pull the ribbon past your line. Only mouse clicks count.')
   const overlayTitle = element('h3', 'mg-overlay-title')
   const overlayNote = element('p', 'mg-overlay-note')
   const bracketView = element('div', 'bracket')
@@ -111,18 +110,17 @@ export default defineClientMinigame(tugOfWar, (ctx) => {
     const run = runTime(now)
     const match = matchIn(snapshots.newest?.state, mine?.slot)
     if (!mine || !news || run === undefined || run < news.playFrom || !match || match.winner !== null) return
-    // No faster than the server will count.
-    if (clicks >= clickCap(run - news.playFrom)) return
     clicks += 1
     tuggedAt[mine.side] = performance.now()
     sfx.tug()
   }
 
+  // Only clicks pull: no keys (a held key repeats), and only the main button.
   board.canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return
     event.preventDefault()
     pull()
   })
-  const keys = createHeldKeys(['Space', 'Enter'], () => pull())
 
   // ---------------------------------------------------------------- the bracket and the tabs
 
@@ -352,7 +350,6 @@ export default defineClientMinigame(tugOfWar, (ctx) => {
     },
     destroy() {
       stopAnimating()
-      keys.destroy()
       board.destroy()
     },
   }

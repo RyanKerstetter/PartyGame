@@ -252,8 +252,12 @@ export function createJukebox(options: JukeboxOptions): Jukebox {
   })
   volumeSlider.addEventListener('pointerup', () => volumeSlider.blur())
   // The first click anywhere lets the browser play sound, so a song that was held back is started then.
-  document.addEventListener('pointerdown', () => {
+  // A press anywhere outside the panel closes it. (Not on the buttons that open it: their click toggles it, and a panel
+  // closed by the press would just be opened again by the click.) The press goes on to do what it was for.
+  document.addEventListener('pointerdown', (event) => {
     if (playback?.status === 'blocked') playback.listen()
+    const target = event.target
+    if (open && target instanceof Node && !root.contains(target) && !toggles.some((toggle) => toggle.contains(target))) setOpen(false)
   }, true)
 
   // ---------------------------------------------------------------- showing it

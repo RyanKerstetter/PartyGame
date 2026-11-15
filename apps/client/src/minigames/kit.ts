@@ -67,6 +67,55 @@ export function mixColor(from: string, to: string, amount: number): string {
   return `#${mixed.map((value) => value.toString(16).padStart(2, '0')).join('')}`
 }
 
+// How long a crash (drawCrash) lasts, and how long the board shakes with it.
+export const CRASH_MS = 750
+export const CRASH_SHAKE_MS = 320
+
+// A crash at `x`, `y`, `age` ms ago: a white flash, a ring going out, and bits (in `color`, and white) flying out and
+// falling, all gone by CRASH_MS. `size` scales it. Nothing is drawn once it is over.
+export function drawCrash(context: CanvasRenderingContext2D, x: number, y: number, age: number, color: string, size = 1): void {
+  const t = age / CRASH_MS
+  if (t < 0 || t >= 1) return
+  context.save()
+  // The flash, quick.
+  const flash = Math.max(0, 1 - t * 4)
+  if (flash > 0) {
+    context.fillStyle = `rgb(255 255 255 / ${Math.round(flash * 90)}%)`
+    context.beginPath()
+    context.arc(x, y, (18 + t * 60) * size, 0, Math.PI * 2)
+    context.fill()
+  }
+  // The ring.
+  context.strokeStyle = `rgb(255 220 120 / ${Math.round((1 - t) * 90)}%)`
+  context.lineWidth = 4 * size * (1 - t) + 1
+  context.beginPath()
+  context.arc(x, y, (10 + t * 70) * size, 0, Math.PI * 2)
+  context.stroke()
+  // The bits: always the same twelve, out at their own angles and speeds, falling a little as they go.
+  for (let bit = 0; bit < 12; bit += 1) {
+    const angle = bit * 0.5236 + ((bit * 37) % 11) * 0.05
+    const speed = (50 + ((bit * 53) % 7) * 12) * size
+    const bx = x + Math.cos(angle) * speed * t
+    const by = y + Math.sin(angle) * speed * t + 40 * size * t * t
+    const piece = (5 - t * 4) * size
+    context.globalAlpha = 1 - t
+    context.fillStyle = bit % 3 === 0 ? '#ffffff' : color
+    context.save()
+    context.translate(bx, by)
+    context.rotate(angle + t * 6)
+    context.fillRect(-piece / 2, -piece / 2, piece, piece * 0.6)
+    context.restore()
+  }
+  context.restore()
+}
+
+// How far to move the board this frame for a shake that started `age` ms ago (nothing once it is over).
+export function crashShake(age: number, strength = 9): [number, number] {
+  const left = 1 - age / CRASH_SHAKE_MS
+  if (age < 0 || left <= 0) return [0, 0]
+  return [(Math.random() - 0.5) * strength * left * 2, (Math.random() - 0.5) * strength * left * 2]
+}
+
 // Calls `frame` on every animation frame, with the frame's time, until the returned function is called.
 export function animate(frame: (now: number) => void): () => void {
   let handle = requestAnimationFrame(function step(now) {

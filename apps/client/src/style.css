@@ -1206,14 +1206,17 @@ body:has(#party-panel:not([hidden])) > main > h1 {
   padding: 1rem;
 }
 
+/* Wide gaps between the pads: a click a little off lands between them, not on the wrong one. */
 .ep-pads {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 0.7rem;
-  width: min(26rem, 80vw, 52vh);
+  gap: clamp(1.1rem, 5vmin, 2.4rem);
+  width: min(27rem, 84vw, 54vh);
 }
 
 #party-panel .ep-pad {
+  display: grid;
+  place-items: center;
   aspect-ratio: 1;
   padding: 0;
   background: var(--ui-bg-raised);
@@ -1225,6 +1228,21 @@ body:has(#party-panel:not([hidden])) > main > h1 {
 #party-panel .ep-pad:disabled {
   opacity: 1;
   cursor: default;
+}
+
+/* The small number in the middle of a pad. It is only a label: the pad takes the press. */
+.ep-number {
+  color: var(--ui-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
+#party-panel .ep-pad.is-lit .ep-number {
+  color: #3a4d68;
 }
 
 #party-panel .ep-pad:hover:not(:disabled) {

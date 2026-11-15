@@ -1,17 +1,21 @@
 import type { MinigameInfo, Protocol } from '../minigame.js'
+import { bumperCars } from './bumper-cars.js'
 import { chaosCircuit } from './chaos-circuit.js'
 import { circleDraw } from './circle-draw.js'
 import { coinRecall } from './coin-recall.js'
 import { coinRush } from './coin-rush.js'
 import { colorClash } from './color-clash.js'
 import { colorMixer } from './color-mixer.js'
+import { crossfire } from './crossfire.js'
 import { crumble } from './crumble.js'
+import { dodgeball } from './dodgeball.js'
 import { dodgeRun } from './dodge-run.js'
 import { duckShoot } from './duck-shoot.js'
 import { echoSequence } from './echo-sequence.js'
 import { estimation } from './estimation.js'
 import { exactTime } from './exact-time.js'
 import { hammerThrow } from './hammer-throw.js'
+import { packIt } from './pack-it.js'
 import { quickDraw } from './quick-draw.js'
 import { ringOut } from './ring-out.js'
 import { robotRumble } from './robot-rumble.js'
@@ -19,6 +23,7 @@ import { slingshot } from './slingshot.js'
 import { stack } from './stack.js'
 import { tanks } from './tanks.js'
 import { tugOfWar } from './tug-of-war.js'
+import { twoCars } from './two-cars.js'
 
 // Every minigame there is, in the order the picker shows them. A new one is added here, and its server half to
 // apps/server/src/minigames/index.ts and its page half to apps/client/src/minigames/index.ts (a test checks that all
@@ -36,6 +41,7 @@ export const MINIGAMES: readonly MinigameInfo<Protocol>[] = [
   tugOfWar,
   stack,
   ringOut,
+  crossfire,
   dodgeRun,
   duckShoot,
   tanks,
@@ -44,6 +50,10 @@ export const MINIGAMES: readonly MinigameInfo<Protocol>[] = [
   echoSequence,
   hammerThrow,
   coinRecall,
+  bumperCars,
+  packIt,
+  twoCars,
+  dodgeball,
 ]
 
 const byId = new Map(MINIGAMES.map((minigame) => [minigame.id, minigame]))

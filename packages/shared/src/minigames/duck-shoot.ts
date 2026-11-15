@@ -25,7 +25,7 @@ export const DUCK_DURATION_MS = 45_000
 export const DUCK_RADIUS = 18
 // How many ducks fly in a game: this many, and this many more for each player.
 export const DUCK_BASE_COUNT = 8
-export const DUCK_PER_PLAYER = 9
+export const DUCK_PER_PLAYER = 15
 // How fast ducks fly (units a second), from the slowest to the fastest.
 export const DUCK_MIN_SPEED = 190
 export const DUCK_MAX_SPEED = 340

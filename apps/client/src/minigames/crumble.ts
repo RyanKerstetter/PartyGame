@@ -9,8 +9,8 @@ import {
   CRUMBLE_TILES,
   CRUMBLE_WIDTH,
   crumble,
+  footTiles,
   stepCrumble,
-  tileAt,
   type Vector,
 } from '../../../../packages/shared/src/minigames/crumble.ts'
 import type { SnapshotOut } from '../../../../packages/shared/src/index.ts'
@@ -35,7 +35,8 @@ const GUESS_MS = 1_000
 // How long a fallen tile, and a player who falls, take to drop out of sight.
 const TILE_DROP_MS = 250
 const PLAYER_FALL_MS = 700
-// The tile under the page's own player warns it with a tick when this much of its time has gone.
+// The tile holding the page's own player up (of those under its foot) warns it with a tick when this much of its time
+// has gone.
 const WARN_AT = 0.7
 
 const BACKGROUND = '#070b14'
@@ -203,14 +204,20 @@ export default defineClientMinigame(crumble, (ctx) => {
     const floorTime = now + ctx.rttMs() / 2 + INPUT_DELAY_MS
     for (const [tile, at] of guesses) if (now - at > GUESS_MS) guesses.delete(tile)
     if (playing && me) {
-      const tile = tileAt(me)
-      if (tileFallsAt(tile) === undefined) {
-        guesses.set(tile, floorTime)
-        sfx.step()
+      // Every tile under the foot is stepped on, and the one that holds the player up longest is the one to warn about.
+      let holdingUp: number | undefined
+      let stepped = false
+      for (const tile of footTiles(me)) {
+        if (tileFallsAt(tile) === undefined) {
+          guesses.set(tile, floorTime)
+          stepped = true
+        }
+        if (holdingUp === undefined || tileFallsAt(tile)! > tileFallsAt(holdingUp)!) holdingUp = tile
       }
-      const dropsAt = tileFallsAt(tile)
-      if (dropsAt !== undefined && tile !== warnedTile && floorTime >= dropsAt - CRUMBLE_FALL_MS * (1 - WARN_AT)) {
-        warnedTile = tile
+      if (stepped) sfx.step()
+      const dropsAt = holdingUp === undefined ? undefined : tileFallsAt(holdingUp)
+      if (holdingUp !== undefined && dropsAt !== undefined && holdingUp !== warnedTile && floorTime < dropsAt && floorTime >= dropsAt - CRUMBLE_FALL_MS * (1 - WARN_AT)) {
+        warnedTile = holdingUp
         sfx.tick()
       }
     }

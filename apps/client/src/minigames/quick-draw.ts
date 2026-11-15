@@ -29,6 +29,10 @@ const HORIZON = 280
 // Where the two cowboys stand, each at their end.
 const LEFT_X = 170
 const RIGHT_X = WIDTH - 170
+// Over each cowboy's head, the time they fired in. The words that say who won the round go higher, between the score
+// at the top and these, so a long name (which makes the words wide) cannot cover a time.
+const LABEL_Y = GROUND - 180
+const RESULT_WORDS_Y = 118
 const HEARTBEAT_MS = 800
 const FLASH_MS = 120
 const FALL_MS = 500
@@ -48,7 +52,8 @@ const INK = '#fdf3e1'
 // Quick Draw on the page: a dusk desert with two cowboys at either end, the page's own player on the left. It times
 // its own player, from the frame DRAW is shown on to the press (the event's own time stamp); a press before that frame
 // is a false start. The page's own cowboy draws and fires the moment the player does; the other's is shown with the
-// round's result. Anyone not in a duel watches one, as in Slingshot.
+// round's result, each with the time they fired in over their head, and who won the round across the top. Anyone not
+// in a duel watches one, as in Slingshot.
 // Sounds: a gust of wind as each round starts, a heartbeat while the duellists wait, a bell at DRAW, the shot (and an
 // "aww" for a false start), the other's shot and a cowboy falling at the result, and the end of the player's duel.
 export default defineClientMinigame(quickDraw, (ctx) => {
@@ -73,7 +78,9 @@ export default defineClientMinigame(quickDraw, (ctx) => {
   const showing = new Map<number, Showing>()
   const results = new Map<number, { news: ResultNews; at: number }>()
   // The page's own shot in its duel's round on.
-  let myShot: { round: number; at: number; falseStart: boolean } | undefined
+  // The page's own shot in a round: when, whether it was a false start, and how long after DRAW (the page's own timing,
+  // which the server may not have heard in time to say, if it had already decided the round).
+  let myShot: { round: number; at: number; falseStart: boolean; reactionMs: number } | undefined
   let lastBeat = 0
   // Sounds waiting to be played a moment later (a fall after a shot).
   const later: Array<{ at: number; play: () => void }> = []
@@ -130,7 +137,7 @@ export default defineClientMinigame(quickDraw, (ctx) => {
     if (!early && reactionMs > show.news.pressMs) return
     ctx.send('press', { round: show.news.round, early, reactionMs })
     const falseStart = isFalseStart(early, reactionMs)
-    myShot = { round: show.news.round, at: performance.now(), falseStart }
+    myShot = { round: show.news.round, at: performance.now(), falseStart, reactionMs }
     if (falseStart) sfx.foul()
     else sfx.gunshot()
   }
@@ -297,11 +304,17 @@ export default defineClientMinigame(quickDraw, (ctx) => {
       context.fillRect(-26, 4, 52, 5)
       context.restore()
     }
+    // The time a player fired in (or that it was too early or too late), over their head. It is outlined to read against
+    // the sky, and the words across the middle are kept clear of it (see RESULT_WORDS_Y).
     if (stance.label) {
-      context.fillStyle = INK
-      context.font = '700 16px Georgia, serif'
       context.textAlign = 'center'
-      context.fillText(stance.label, x, GROUND - 180)
+      context.font = '700 21px Georgia, serif'
+      context.lineWidth = 5
+      context.lineJoin = 'round'
+      context.strokeStyle = 'rgb(40 20 10 / 75%)'
+      context.strokeText(stance.label, x, LABEL_Y)
+      context.fillStyle = INK
+      context.fillText(stance.label, x, LABEL_Y)
     }
   }
 
@@ -329,14 +342,19 @@ export default defineClientMinigame(quickDraw, (ctx) => {
     }
   }
 
-  const bigText = (context: CanvasRenderingContext2D, text: string, color = INK, size = 64): void => {
+  // Words across the middle, made smaller if they would not fit (a long name in "… wins the round").
+  const bigText = (context: CanvasRenderingContext2D, text: string, color = INK, size = 64, y = 170): void => {
     context.textAlign = 'center'
     context.font = `800 ${size}px Georgia, serif`
+    const room = WIDTH - 40
+    const wide = context.measureText(text).width
+    if (wide > room) context.font = `800 ${Math.max(14, Math.floor((size * room) / wide))}px Georgia, serif`
     context.lineWidth = 6
+    context.lineJoin = 'round'
     context.strokeStyle = 'rgb(40 20 10 / 70%)'
-    context.strokeText(text, WIDTH / 2, 170)
+    context.strokeText(text, WIDTH / 2, y)
     context.fillStyle = color
-    context.fillText(text, WIDTH / 2, 170)
+    context.fillText(text, WIDTH / 2, y)
   }
 
   // ---------------------------------------------------------------- every frame
@@ -440,6 +458,11 @@ export default defineClientMinigame(quickDraw, (ctx) => {
         } else if (shot.falseStart) {
           stance.drawn = true
           stance.label = 'False start!'
+        } else if (id === ctx.me.id && myShot?.round === roundResult.round && !myShot.falseStart) {
+          // The round was decided before the server heard this page's shot, but the page timed it: it is still the
+          // time the player fired in, and they can see it (it was slower than the winner's).
+          stance.drawn = true
+          stance.label = `${(myShot.reactionMs / 1000).toFixed(3)} s`
         } else stance.label = 'Too slow'
         const winnerShot = roundResult.shots.find((each) => each.playerId === roundResult.winner)
         if (roundResult.winner !== null && roundResult.winner !== id && winnerShot?.reactionMs !== null) stance.hitAt = result!.at + 120
@@ -455,9 +478,9 @@ export default defineClientMinigame(quickDraw, (ctx) => {
     else if (roundResult) {
       const { winner, duelWinner } = roundResult
       const who = (id: string): string => (id === ctx.me.id ? 'You' : nameOf(id))
-      if (duelWinner) bigText(context, `${who(duelWinner)} won the duel!`, '#f5c518', 48)
-      else if (winner) bigText(context, `${who(winner)} ${winner === ctx.me.id ? 'win' : 'wins'} the round`, INK, 40)
-      else bigText(context, 'No winner: again!', INK, 40)
+      if (duelWinner) bigText(context, `${who(duelWinner)} won the duel!`, '#f5c518', 48, RESULT_WORDS_Y)
+      else if (winner) bigText(context, `${who(winner)} ${winner === ctx.me.id ? 'win' : 'wins'} the round`, INK, 40, RESULT_WORDS_Y)
+      else bigText(context, 'No winner: again!', INK, 40, RESULT_WORDS_Y)
     }
   })
 

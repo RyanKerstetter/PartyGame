@@ -7,7 +7,6 @@ import {
   withWinner,
 } from '../../../../packages/shared/src/bracket.js'
 import {
-  clickCap,
   TUG_BRACKET_MS,
   TUG_COUNTDOWN_MS,
   TUG_MATCH_MS,
@@ -20,7 +19,7 @@ import { defineServerMinigame } from '../minigame.js'
 type Match = { slot: number; players: [string, string]; pulls: [number, number]; winner: string | null }
 
 // Tug of War on the server: the tournament (as Slingshot runs it), and every match in the round on: it counts each
-// player's clicks (no faster than a hand can) and decides who has pulled the rope over.
+// player's clicks (all of them, at any rate) and decides who has pulled the rope over.
 export default defineServerMinigame(tugOfWar, (ctx) => {
   const present = new Set(ctx.players.map((player) => player.id))
   let bracket = startBracket(ctx.players.map((player) => player.id), ctx.random)
@@ -90,8 +89,8 @@ export default defineServerMinigame(tugOfWar, (ctx) => {
       const match = matches.find((each) => each.winner === null && each.players.includes(playerId))
       if (!match) return
       const side = match.players.indexOf(playerId)
-      // Counted up to what a quick hand could have clicked by now, never back.
-      match.pulls[side] = Math.max(match.pulls[side], Math.min(message.data.count, clickCap(now - playFrom)))
+      // The count the page sends, never back.
+      match.pulls[side] = Math.max(match.pulls[side], message.data.count)
     },
     tick() {
       const now = ctx.now()

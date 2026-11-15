@@ -21,6 +21,7 @@ import {
   type Shell,
   type TankInput,
 } from '../../../../packages/shared/src/minigames/tanks.js'
+import { InputWatch } from '../input-watch.js'
 import { defineServerMinigame } from '../minigame.js'
 
 type Tank = {
@@ -56,6 +57,9 @@ export default defineServerMinigame(tanks, (ctx) => {
   }]))
   let shells: FlyingShell[] = []
   let nextShell = 1
+  // A page that goes quiet (a tab in the background) has let go of the keys, whatever its last input said.
+  const watch = new InputWatch()
+  const idle: TankInput = { turn: 0, drive: 0 }
   const endsAt = TANK_COUNTDOWN_MS + TANK_MAX_MS
   let over = false
 
@@ -110,6 +114,7 @@ export default defineServerMinigame(tanks, (ctx) => {
     message(playerId, message) {
       const tank = fleet.get(playerId)
       if (!tank || tank.destroyedAt !== null || message.type !== 'input') return
+      watch.hear(playerId, ctx.now())
       const { seq, turn, drive, shots } = message.data
       if (shots > tank.shots) {
         tank.shots = shots
@@ -127,8 +132,9 @@ export default defineServerMinigame(tanks, (ctx) => {
       // Only play moves anyone: none of the countdown, nothing past the end. The page predicts the same.
       const ms = Math.min(now, endsAt) - Math.max(now - dtMs, TANK_COUNTDOWN_MS)
       if (ms <= 0) return
-      for (const tank of standing()) {
-        tank.pose = stepTank(tank.pose, tank.input, ms)
+      for (const [id, tank] of fleet) {
+        if (tank.destroyedAt !== null) continue
+        tank.pose = stepTank(tank.pose, watch.stale(id, now) ? idle : tank.input, ms)
         tank.appliedMs += ms
       }
       separate()

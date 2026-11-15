@@ -5,6 +5,9 @@ import {
   RUN_MAX_MS,
   RUN_UNITS_PER_METRE,
   runDistance,
+  RUNNER_DUCK_HEIGHT,
+  RUNNER_HEIGHT,
+  RUNNER_WIDTH,
   RunnerSim,
   stepAt,
   type RunAction,
@@ -12,8 +15,18 @@ import {
 } from '../../../../packages/shared/src/minigames/dodge-run.ts'
 import { sfx } from '../sound.ts'
 import { element } from '../ui/dom.ts'
-import { drawObstacle, drawPenguin, drawScene, drawSnow, HEIGHT, WIDTH } from './dodge-run-art.ts'
-import { animate, countdownBeeps, countdownNumber, createBoard, createHeldKeys, createPlayerStrip } from './kit.ts'
+import { drawObstacle, drawPenguin, drawScene, drawSnow, GROUND, HEIGHT, WIDTH } from './dodge-run-art.ts'
+import {
+  animate,
+  CRASH_MS,
+  crashShake,
+  countdownBeeps,
+  countdownNumber,
+  createBoard,
+  createHeldKeys,
+  createPlayerStrip,
+  drawCrash,
+} from './kit.ts'
 import { defineClientMinigame } from './minigame-client.ts'
 
 type Phase = 'waiting' | 'countdown' | 'running' | 'crashed' | 'over'
@@ -22,6 +35,8 @@ type Phase = 'waiting' | 'countdown' | 'running' | 'crashed' | 'over'
 const RUNNER_X = 250
 // Everyone else is run this far behind the page's own clock, so the inputs the server passes on have arrived.
 const GHOST_DELAY_MS = 200
+// How faint everyone else is.
+const GHOST_ALPHA = 0.4
 // A sound every this many metres.
 const MILESTONE_METRES = 100
 
@@ -36,17 +51,21 @@ type Ghost = { sim: RunnerSim; heard: Map<number, RunInput>; added: number; stal
 
 // Dodge Run on the page, as a penguin on an ice floe (drawn in dodge-run-art.ts): it jumps the seals and cracks and
 // belly-slides under the seagulls. It runs its own player step by step (the same steps the server will run), so a jump
-// goes the moment the key does, and it sends each input with its step.
+// goes the moment the key does, and it sends each input with its step. A penguin that runs into something goes up in
+// a burst where it hit (the page's own with a shake of the picture).
 // Sounds: the countdown and GO, a boing for each jump and a swish for each belly-slide, a crash (quieter for others),
 // and a two-note ding every hundred metres.
 export default defineClientMinigame(dodgeRun, (ctx) => {
   const strip = createPlayerStrip(ctx.players, ctx.colorOf, ctx.me.id)
   const banner = element('p', 'mg-banner', 'Get ready…')
   const area = element('div', 'mg-area')
-  const hint = element('p', 'mg-hint', 'Jump the seals and cracks: Space, W or ↑ (or click). Belly-slide under the seagulls: hold S or ↓.')
+  const hint = element('p', 'mg-hint', 'Jump the seals and cracks: Space, W or ↑ (or click). Belly-slide under the seagulls: hold S or ↓. A pair of seagulls is too high to jump: you have to slide. It never stops getting faster.')
   ctx.root.append(element('div', 'mg-game', strip.element, banner, area, hint))
   const board = createBoard(area, WIDTH, HEIGHT)
   board.canvas.classList.add('is-pointer')
+  // Where everyone else is drawn before being laid over the scene, faintly (see the frame).
+  const ghostLayer = document.createElement('canvas')
+  const ghostContext = ghostLayer.getContext('2d')!
 
   let phase: Phase = 'waiting'
   let course: Course | undefined
@@ -56,6 +75,8 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
   let lastMilestone = 0
   const ghosts = new Map<string, Ghost>()
   const crashHeard = new Set<string>()
+  // When this page saw each player crash (its own too), for the burst.
+  const crashSeen = new Map<string, number>()
   const beep = countdownBeeps()
 
   const send = (action: RunAction, at: number): void => {
@@ -135,6 +156,7 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
       if (sim.state.crashedAt !== null) {
         phase = 'crashed'
         crashHeard.add(ctx.me.id)
+        crashSeen.set(ctx.me.id, now)
         sfx.crash()
         ctx.send('crashed', { step: sim.state.step, inputs })
         strip.mark(ctx.me.id, `${metres(sim.state.crashedAt)} m`)
@@ -148,6 +170,7 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
         runGhost(ghost, ghostStep)
         if (ghost.sim.state.crashedAt === null || crashHeard.has(id)) continue
         crashHeard.add(id)
+        crashSeen.set(id, now)
         sfx.otherFall()
       }
     }
@@ -162,22 +185,54 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
     const toBoard = (distance: number): number => RUNNER_X + distance - camera
 
     const context = board.begin()
+    // The picture shakes for a moment when the page's own penguin crashes.
+    const mine = crashSeen.get(ctx.me.id)
+    if (mine !== undefined) {
+      const [dx, dy] = crashShake(now - mine)
+      context.translate(dx, dy)
+    }
     drawScene(context, camera, now)
     if (course) {
       for (const obstacle of course.between(camera - RUNNER_X - 100, camera + WIDTH)) drawObstacle(context, obstacle, toBoard(obstacle.x), now)
     }
     context.textAlign = 'center'
-    context.globalAlpha = 0.4
-    for (const [id, ghost] of ghosts) {
-      const { state } = ghost.sim
-      const step = state.crashedAt ?? state.step
-      drawPenguin(context, toBoard(runDistance(step)), state.y, state.ducking, ctx.colorOf(id), runDistance(step), state.crashedAt !== null, now)
+    // Everyone else, faint. Each penguin is many shapes on top of each other, so drawing them faint one by one would
+    // show darker wherever two overlap (a flipper over the body): they are drawn solid on a layer of their own, and the
+    // layer is laid over the scene faint, all at once.
+    if (ghosts.size > 0) {
+      if (ghostLayer.width !== board.canvas.width || ghostLayer.height !== board.canvas.height) {
+        ghostLayer.width = board.canvas.width
+        ghostLayer.height = board.canvas.height
+      }
+      ghostContext.setTransform(1, 0, 0, 1, 0, 0)
+      ghostContext.clearRect(0, 0, ghostLayer.width, ghostLayer.height)
+      ghostContext.setTransform(ghostLayer.width / WIDTH, 0, 0, ghostLayer.height / HEIGHT, 0, 0)
+      ghostContext.textAlign = 'center'
+      for (const [id, ghost] of ghosts) {
+        const { state } = ghost.sim
+        const step = state.crashedAt ?? state.step
+        drawPenguin(ghostContext, toBoard(runDistance(step)), state.y, state.ducking, ctx.colorOf(id), runDistance(step), state.crashedAt !== null, now)
+      }
+      context.save()
+      context.setTransform(1, 0, 0, 1, 0, 0)
+      context.globalAlpha = GHOST_ALPHA
+      context.drawImage(ghostLayer, 0, 0)
+      context.restore()
     }
-    context.globalAlpha = 1
     if (sim) {
       const step = sim.state.crashedAt ?? sim.state.step
       drawPenguin(context, toBoard(runDistance(step)), sim.state.y, sim.state.ducking, ctx.colorOf(ctx.me.id), runDistance(step), sim.state.crashedAt !== null, now)
     }
+    // The crashes: a burst at the front of each penguin that has just run into something.
+    const burst = (id: string, runner: RunnerSim, size: number): void => {
+      const seen = crashSeen.get(id)
+      const { crashedAt, y, ducking } = runner.state
+      if (seen === undefined || crashedAt === null || now - seen > CRASH_MS) return
+      const height = ducking ? RUNNER_DUCK_HEIGHT : RUNNER_HEIGHT
+      drawCrash(context, toBoard(runDistance(crashedAt)) + RUNNER_WIDTH, GROUND - y - height / 2, now - seen, ctx.colorOf(id), size)
+    }
+    for (const [id, ghost] of ghosts) burst(id, ghost.sim, 0.8)
+    if (sim) burst(ctx.me.id, sim, 1.2)
     drawSnow(context, camera, now)
     context.fillStyle = '#ffffff'
     context.font = '700 18px system-ui, sans-serif'
@@ -208,6 +263,15 @@ export default defineClientMinigame(dodgeRun, (ctx) => {
     snapshot(state) {
       for (const player of state.players) {
         if (player.id !== ctx.me.id) strip.mark(player.id, player.crashedAt === null ? '' : `${metres(player.crashedAt)} m`)
+      }
+      // The server decides when a player crashed, from the inputs it has: if it has found this page's player crashed
+      // (an input of theirs came too late for it, or the page was not running), they are, whatever this page's run
+      // says. The next frame sees it as it sees its own crash.
+      const mine = state.players.find((player) => player.id === ctx.me.id)
+      if (mine && mine.crashedAt !== null && phase === 'running' && sim && sim.state.crashedAt === null) {
+        sim.state.crashedAt = mine.crashedAt
+        sim.state.y = 0
+        sim.state.vy = 0
       }
     },
     finished() {

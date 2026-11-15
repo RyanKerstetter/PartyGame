@@ -3,13 +3,10 @@ import test from 'node:test'
 import tugOfWarServer from '../apps/server/src/minigames/tug-of-war.ts'
 import { MinigameRun } from '../apps/server/src/minigame-run.ts'
 import {
-  clickCap,
   ropeOf,
   TUG_BRACKET_MS,
-  TUG_BURST,
   TUG_COUNTDOWN_MS,
   TUG_MATCH_MS,
-  TUG_MAX_RATE,
   TUG_PULL,
   TUG_WIN,
   tugWinner,
@@ -34,11 +31,6 @@ test('past a line wins; at the end of time, the side the rope is on, then more c
   assert.equal(tugWinner([5, 4], false, never), null, 'nobody yet')
   assert.equal(tugWinner([5, 4], true, never), 0)
   assert.equal(tugWinner([0, 0], true, () => 1), 1)
-})
-
-test('no more clicks count than a quick hand could make', () => {
-  assert.equal(clickCap(0), TUG_BURST)
-  assert.equal(clickCap(1_000), TUG_MAX_RATE + TUG_BURST)
 })
 
 function tournament(playerIds: string[]) {
@@ -88,16 +80,34 @@ test('clicking faster pulls the rope over and wins the match, and the tournament
   assert.deepEqual(finished[0].standings.map((standing) => [standing.playerId, standing.detail]), [['ann', 'Champion'], ['bob', 'Runner-up']])
 })
 
-test('a burst of clicks faster than a hand counts only as many as a hand could make, and time runs out', () => {
-  const { run, timers, snapshots, finished } = tournament(['ann', 'bob'])
+test('every click counts, however fast: there is no limit on the rate', () => {
+  const { run, timers, snapshots } = tournament(['ann', 'bob'])
   timers.advance(TUG_COUNTDOWN_MS + 500)
-  run.receive('ann', 'pull', { round: 1, count: 1_000 })
+  // 20 clicks in the half second since GO is 40 a second, and all of them are counted (the rope is 60 out, not yet won).
+  run.receive('ann', 'pull', { round: 1, count: 20 })
   timers.advance(50)
   const pulls = snapshots.at(-1).matches[0].pulls
-  assert.ok(Math.max(...pulls) <= clickCap(550), `counted ${Math.max(...pulls)}`)
+  assert.equal(Math.max(...pulls), 20, `counted ${pulls}`)
+  assert.equal(Math.abs(ropeOf(pulls)), 20 * TUG_PULL)
   assert.equal(snapshots.at(-1).matches[0].winner, null)
-  timers.advance(TUG_MATCH_MS)
-  assert.equal(snapshots.at(-1).matches[0].winner, 'ann', 'ahead when time ran out')
-  timers.advance(5_000)
-  assert.equal(finished.length, 1)
+  // A count that is lower than the last is ignored: it never goes back.
+  run.receive('ann', 'pull', { round: 1, count: 5 })
+  timers.advance(50)
+  assert.equal(Math.max(...snapshots.at(-1).matches[0].pulls), 20)
+})
+
+test('a flurry of clicks that takes the rope past the line wins at once, and time runs out otherwise', () => {
+  const quick = tournament(['ann', 'bob'])
+  quick.timers.advance(TUG_COUNTDOWN_MS + 500)
+  quick.run.receive('ann', 'pull', { round: 1, count: Math.ceil(TUG_WIN / TUG_PULL) })
+  quick.timers.advance(50)
+  assert.equal(quick.snapshots.at(-1).matches[0].winner, 'ann', 'a lead of 34 in half a second, 68 clicks a second, is allowed')
+  const slow = tournament(['ann', 'bob'])
+  slow.timers.advance(TUG_COUNTDOWN_MS + 500)
+  slow.run.receive('ann', 'pull', { round: 1, count: 12 })
+  slow.run.receive('bob', 'pull', { round: 1, count: 4 })
+  slow.timers.advance(TUG_MATCH_MS)
+  assert.equal(slow.snapshots.at(-1).matches[0].winner, 'ann', 'ahead when time ran out')
+  slow.timers.advance(5_000)
+  assert.equal(slow.finished.length, 1)
 })

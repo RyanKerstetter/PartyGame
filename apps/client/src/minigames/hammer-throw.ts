@@ -44,6 +44,16 @@ const GRASS_OUT = '#16291e'
 const LINES = '#e8f4ff'
 const ARCS = 'rgb(232 244 255 / 18%)'
 
+// A small cross centred on a point, as a path stroked with whatever the context is set to.
+function drawCross(context: CanvasRenderingContext2D, x: number, y: number): void {
+  context.beginPath()
+  context.moveTo(x - 6, y - 6)
+  context.lineTo(x + 6, y + 6)
+  context.moveTo(x + 6, y - 6)
+  context.lineTo(x - 6, y + 6)
+  context.stroke()
+}
+
 // A point `metres` out from the circle along `direction` (radians, anticlockwise from the right), on the board.
 function onField(direction: number, metres: number): { x: number; y: number } {
   return { x: CIRCLE_X + Math.cos(direction) * metres * METRE, y: CIRCLE_Y - Math.sin(direction) * metres * METRE }
@@ -167,20 +177,27 @@ export default defineClientMinigame(hammerThrow, (ctx) => {
     context.stroke()
   }
 
-  // Where a throw landed: a flag in its thrower's colour with how far, or a grey cross for a foul.
+  // Where a throw landed: a flag in its thrower's colour with how far, or a cross for a foul. Everyone's fouls are
+  // shown (a cross in the thrower's colour, with their name), not only the page's own.
   const drawLanding = (context: CanvasRenderingContext2D, landing: Landing, mine: boolean): void => {
     const { result, playerId } = landing
     const at = onField(result.direction, result.distance)
     if (!result.fair) {
-      if (!mine) return
-      context.strokeStyle = '#8ea4bd'
+      const color = mine ? '#8ea4bd' : mixColor(ctx.colorOf(playerId), '#8ea4bd', 0.35)
+      context.strokeStyle = '#0b1220'
+      context.lineWidth = 6
+      context.lineCap = 'round'
+      drawCross(context, at.x, at.y)
+      context.strokeStyle = color
       context.lineWidth = 3
-      context.beginPath()
-      context.moveTo(at.x - 6, at.y - 6)
-      context.lineTo(at.x + 6, at.y + 6)
-      context.moveTo(at.x + 6, at.y - 6)
-      context.lineTo(at.x - 6, at.y + 6)
-      context.stroke()
+      drawCross(context, at.x, at.y)
+      context.lineCap = 'butt'
+      if (!mine) {
+        context.fillStyle = mixColor(color, '#ffffff', 0.4)
+        context.font = '600 12px system-ui, sans-serif'
+        context.textAlign = 'left'
+        context.fillText(`${ctx.nameOf(playerId)} foul`, at.x + 10, at.y + 4)
+      }
       return
     }
     const color = ctx.colorOf(playerId)

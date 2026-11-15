@@ -1,4 +1,5 @@
 import {
+  ECHO_MAX_ANSWER_MS,
   ECHO_PADS,
   echoPads,
   echoSequence,
@@ -25,8 +26,10 @@ const PAD_KEYS: Readonly<Record<string, number>> = {
 
 // Echo Sequence on the page. It plays each round's sequence on its own clock, from when the round arrives, then takes
 // the player's presses, telling them at once if one is wrong. It sends their answer when they finish, slip, or run
-// out of time; the server's say on who is out comes in the result.
-// The pads are all alike: which is which is where it is and the note it plays.
+// out of time, with how long it took (from when the sequence finished playing to the last press, by the presses' own
+// time stamps), which settles a tie; the server's say on who is out comes in the result.
+// The pads are all alike but for the small number in the middle of each (the key that presses it), and the note it
+// plays. They are spaced well apart, so a click that is a little off lands between them instead of on the wrong one.
 // A bar along the bottom shows how much of the time to repeat it is left, draining as it runs, red for the last few
 // seconds (when the ticks sound); when the player finishes or slips it stops, to show what they had left.
 // Sounds: each pad's own note as it lights or is pressed, ticks as time runs out, a blip for a sequence done, and a
@@ -35,7 +38,8 @@ export default defineClientMinigame(echoSequence, (ctx) => {
   const strip = createPlayerStrip(ctx.players, ctx.colorOf, ctx.me.id)
   const banner = element('p', 'mg-banner', 'Get ready…')
   const pads = Array.from({ length: ECHO_PADS }, (_, index) => {
-    const pad = element('button', 'ep-pad')
+    // A small number in the middle: which key it is (1 to 9, left to right, top row first).
+    const pad = element('button', 'ep-pad', element('span', 'ep-number', String(index + 1)))
     pad.type = 'button'
     pad.setAttribute('aria-label', `Pad ${index + 1}`)
     return pad
@@ -54,6 +58,8 @@ export default defineClientMinigame(echoSequence, (ctx) => {
   let playFrom = 0
   let stepMs = 0
   let inputUntil = 0
+  // When the sequence finished playing, which is when the time to repeat it starts.
+  let inputFrom = 0
   let inputMs = 0
   let playing = false
   const pressed: number[] = []
@@ -61,11 +67,12 @@ export default defineClientMinigame(echoSequence, (ctx) => {
   let lastTick = 0
   const pressedAt = new Map<number, number>()
 
-  const send = (): void => {
-    ctx.send('answer', { round, pads: [...pressed] })
+  // `at` is when the last press was made (or the time was up).
+  const send = (at: number): void => {
+    ctx.send('answer', { round, pads: [...pressed], ms: Math.round(Math.min(ECHO_MAX_ANSWER_MS, Math.max(0, at - inputFrom))) })
   }
 
-  const press = (pad: number): void => {
+  const press = (pad: number, at: number): void => {
     if (phase !== 'repeat') return
     pressedAt.set(pad, performance.now())
     sfx.pad(pad)
@@ -74,23 +81,23 @@ export default defineClientMinigame(echoSequence, (ctx) => {
     if (pad !== sequence[index]) {
       phase = 'failed'
       sfx.buzzer()
-      send()
+      send(at)
       return
     }
     if (pressed.length === sequence.length) {
       phase = 'passed'
       sfx.correct()
-      send()
+      send(at)
     }
   }
 
   pads.forEach((pad, index) => {
     pad.addEventListener('pointerdown', (event) => {
       event.preventDefault()
-      press(index)
+      press(index, event.timeStamp)
     })
   })
-  const keys = createHeldKeys(Object.keys(PAD_KEYS), (code) => press(PAD_KEYS[code]))
+  const keys = createHeldKeys(Object.keys(PAD_KEYS), (code, event) => press(PAD_KEYS[code], event.timeStamp))
 
   const bannerText = (now: number): string => {
     if (phase === 'waiting') return 'Get ready…'
@@ -117,6 +124,7 @@ export default defineClientMinigame(echoSequence, (ctx) => {
       } else if (since >= stepMs * sequence.length && phase === 'watch') {
         if (playing) {
           phase = 'repeat'
+          inputFrom = playFrom + stepMs * sequence.length
           inputUntil = now + inputMs
           lastTick = 0
         } else phase = 'out'
@@ -133,7 +141,7 @@ export default defineClientMinigame(echoSequence, (ctx) => {
       if (now >= inputUntil) {
         phase = 'failed'
         sfx.buzzer()
-        send()
+        send(now)
       }
     }
     pads.forEach((pad, index) => {

@@ -6,25 +6,29 @@ import {
   COIN_RUSH_HEIGHT,
   COIN_RUSH_WIDTH,
   coinRush,
+  collide,
   rankCoins,
   startPositions,
   stepPlayer,
   touchesCoin,
+  type Body,
   type Vector,
 } from '../../../../packages/shared/src/minigames/coin-rush.js'
+import { InputWatch } from '../input-watch.js'
 import { defineServerMinigame } from '../minigame.js'
 
 // `seq` and `appliedMs` say how far the server has got through the player's inputs, for their page's prediction.
-type Runner = { position: Vector; direction: Vector; seq: number; appliedMs: number; score: number }
+type Runner = { body: Body; direction: Vector; seq: number; appliedMs: number; score: number }
 type Coin = Vector & { id: number }
 
-// Coin Rush on the server, which is the whole game: it moves everyone on its tick by the direction they last sent,
-// picks up the coins they run over, and the run sends what it says in each snapshot.
+// Coin Rush on the server, which is the whole game: it moves everyone on its tick (sliding on the ice, by the direction
+// they last sent), knocks them off each other and off the walls, picks up the coins they slide over, and the run sends
+// what it says in each snapshot.
 export default defineServerMinigame(coinRush, (ctx) => {
   const starts = startPositions(ctx.players.length)
   const runners = new Map<string, Runner>(ctx.players.map((player, index) => [
     player.id,
-    { position: starts[index], direction: { x: 0, y: 0 }, seq: 0, appliedMs: 0, score: 0 },
+    { body: { ...starts[index], vx: 0, vy: 0 }, direction: { x: 0, y: 0 }, seq: 0, appliedMs: 0, score: 0 },
   ]))
   let nextCoinId = 1
   const margin = COIN_RUSH_COIN_RADIUS * 3
@@ -35,12 +39,16 @@ export default defineServerMinigame(coinRush, (ctx) => {
   })
   const coins: Coin[] = Array.from({ length: COIN_RUSH_COINS }, newCoin)
   const endsAt = COIN_RUSH_COUNTDOWN_MS + COIN_RUSH_DURATION_MS
+  // A page that goes quiet (a tab in the background) has stopped pushing, whatever its last input said.
+  const watch = new InputWatch()
+  const idle: Vector = { x: 0, y: 0 }
 
   return {
     start() {},
     message(playerId, message) {
       const runner = runners.get(playerId)
       if (!runner || message.type !== 'input') return
+      watch.hear(playerId, ctx.now())
       // The same input comes many times (it is a stream), and an older one can arrive after a newer.
       const { seq, x, y } = message.data
       if (seq <= runner.seq) return
@@ -53,11 +61,24 @@ export default defineServerMinigame(coinRush, (ctx) => {
       const now = ctx.now()
       const ms = Math.min(now, endsAt) - Math.max(now - dtMs, COIN_RUSH_COUNTDOWN_MS)
       if (ms > 0) {
-        for (const runner of runners.values()) {
-          runner.position = stepPlayer(runner.position, runner.direction, ms)
+        const everyone = [...runners.values()]
+        for (const [id, runner] of runners) {
+          runner.body = stepPlayer(runner.body, watch.stale(id, now) ? idle : runner.direction, ms)
           runner.appliedMs += ms
+        }
+        // Whoever has run into someone bounces off them. Twice, so a pile-up of three or more settles.
+        for (let pass = 0; pass < 2; pass += 1) {
+          for (let first = 0; first < everyone.length; first += 1) {
+            for (let second = first + 1; second < everyone.length; second += 1) {
+              const [a, b] = collide(everyone[first].body, everyone[second].body)
+              everyone[first].body = a
+              everyone[second].body = b
+            }
+          }
+        }
+        for (const runner of everyone) {
           for (let index = 0; index < coins.length; index += 1) {
-            if (!touchesCoin(runner.position, coins[index])) continue
+            if (!touchesCoin(runner.body, coins[index])) continue
             runner.score += 1
             coins[index] = newCoin()
           }
@@ -74,8 +95,10 @@ export default defineServerMinigame(coinRush, (ctx) => {
         timeLeftMs: Math.max(0, Math.ceil(endsAt - Math.max(now, COIN_RUSH_COUNTDOWN_MS))),
         players: [...runners].map(([id, runner]) => ({
           id,
-          x: Math.round(runner.position.x * 100) / 100,
-          y: Math.round(runner.position.y * 100) / 100,
+          x: Math.round(runner.body.x * 100) / 100,
+          y: Math.round(runner.body.y * 100) / 100,
+          vx: Math.round(runner.body.vx * 100) / 100,
+          vy: Math.round(runner.body.vy * 100) / 100,
           score: runner.score,
           seq: runner.seq,
           ms: Math.round(runner.appliedMs),

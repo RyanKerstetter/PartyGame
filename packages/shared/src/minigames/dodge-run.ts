@@ -3,17 +3,25 @@ import { LOBBY_MAX_PLAYERS } from '../lobby.js'
 import { defineMinigame, delivery, message, rankStandings, type Standing } from '../minigame.js'
 import { seededRandom } from '../random.js'
 
-// Dodge Run: everyone runs the same endless course at once, faster and faster. Jump over the barriers, duck under the
-// drones, and don't jump into the high ones. Run into anything and you are out. Whoever runs furthest wins.
+// Dodge Run: everyone runs the same endless course at once, faster and faster, with no top speed: it never stops
+// speeding up. Jump over the barriers, duck under the drones, and don't jump into the high ones. Some things can only
+// be ducked: a flock (two drones one above the other) is too tall to jump. Every obstacle can be got past (there is
+// nothing impossible in the course): what ends a run is the speed, which goes on growing until nobody can keep up.
+// Run into anything and you are out. Whoever runs furthest wins.
 // On the page it is a penguin on an ice floe (apps/client/src/minigames/dodge-run-art.ts): the barriers are seals and
-// a crack in the ice, the drones seagulls, and ducking is a belly-slide. Only the pictures are themed; the rules here
-// are as they were.
+// a crack in the ice, the drones and the flock seagulls, and ducking is a belly-slide. Only the pictures are themed.
 //
 // The course is made on both sides from a seed. Each page runs its own player (so a jump happens the moment the key
 // goes down) in fixed steps of RUN_STEP_MS, and sends each jump and duck with the step it happened on, and how far it
 // has got. The server runs the same steps with the same inputs (`RunnerSim`), which only uses + - * / and square
-// roots, so it comes out exactly as the page's did, and decides from that when each player crashed. It only lets a
-// page get as far as there has been time for.
+// roots, so it comes out exactly as the page's did, and decides from that when each player crashed.
+//
+// The server runs every player by its own clock, whatever their page says: each tick it runs each runner as far as the
+// time since GO less RUN_INPUT_GRACE_MS (long enough for the inputs of that time to have arrived), with the inputs it
+// has. A page that says nothing (a tab in the background draws no frames, so it runs nobody and sends nothing) is a
+// runner who presses nothing, and crashes where such a runner does. A page's claim of how far it has got can only
+// make the server run it sooner (so a crash is known at once), never later, and it is only believed as far as the
+// server has every input the page says it made, and as there has been time for.
 //
 // The server passes every input on to everyone else, and each page runs every other player the same way, a moment
 // behind its clock (so their inputs have arrived), so everyone else runs as smoothly as the page's own player.
@@ -24,11 +32,26 @@ export const RUN_COUNTDOWN_MS = 3_000
 export const RUN_MAX_MS = 150_000
 // Allowance for timers on the two sides not firing exactly when asked.
 export const RUN_SLACK_MS = 300
+// How far behind its own clock the server runs a player whose page has not said how far it has got: an input made at a
+// moment reaches it up to a round trip and a half after the server's clock is there (the page starts its clock when
+// the round message reaches it, and an input takes as long to come back), and a lost one is sent again after more.
+// An input for a step the server has run past is too late, and is not used.
+export const RUN_INPUT_GRACE_MS = 1_000
 
-// How fast everyone runs (units a second): at first, how much faster each second, and at most.
-export const RUN_START_SPEED = 450
-export const RUN_ACCEL = 14
-export const RUN_MAX_SPEED = 1_100
+// How fast everyone runs (units a second): at first, and how much faster each second. There is no top speed: it goes on
+// getting faster for as long as the run lasts, so a screen's width goes by in less and less time (a runner sees what is
+// coming 710 units ahead: about 0.36 s of warning at 1980 units a second, a minute in, and less every second after).
+// A step is RUN_STEP_MS of it, so at the 150 s the run is cut off at (4140 a second) a step is 21 units: less than the
+// 50 of the narrowest obstacle and a runner together, so nothing is stepped over.
+export const RUN_START_SPEED = 540
+export const RUN_ACCEL = 24
+// How soon in (seconds) each harder obstacle starts to come, and how long the easy start lasts (the extra room
+// between obstacles fades out over it).
+const DRONE_FROM = 1.5
+const FLOCK_FROM = 3
+const HIGH_FROM = 4
+const PAIR_FROM = 6
+const EASE_SECONDS = 12
 
 // The runner, and how they jump. Heights are up from the ground.
 export const RUNNER_WIDTH = 34
@@ -44,7 +67,7 @@ const FORGIVE_Y = 3
 // A course unit is this many "metres" in the scores.
 export const RUN_UNITS_PER_METRE = 10
 
-export type ObstacleKind = 'low' | 'wide' | 'tall' | 'drone' | 'high'
+export type ObstacleKind = 'low' | 'wide' | 'tall' | 'drone' | 'flock' | 'high'
 // Where an obstacle is along the course, and its box: its bottom above the ground, and its size.
 export type Obstacle = { x: number; y: number; width: number; height: number; kind: ObstacleKind }
 
@@ -53,8 +76,11 @@ const SHAPES: Record<ObstacleKind, { y: number; width: number; height: number }>
   low: { y: 0, width: 26, height: 44 },
   wide: { y: 0, width: 66, height: 34 },
   tall: { y: 0, width: 22, height: 64 },
-  // Duck under this one: it flies at head height.
+  // Duck under this one: it flies at head height (a jump over it is possible too).
   drone: { y: 34, width: 44, height: 24 },
+  // Two drones one above the other, up higher than any jump goes (the top of a jump is 103 up, and the flock reaches
+  // 114): it cannot be jumped, only ducked under. Ducking under is the way.
+  flock: { y: 34, width: 48, height: 80 },
   // Run under this one: it is above a standing runner, but not above a jumping one.
   high: { y: 70, width: 44, height: 24 },
 }
@@ -71,11 +97,12 @@ export type RunInput = { n: number; step: number; action: RunAction }
 export const dodgeRun = defineMinigame({
   id: 'dodge-run',
   name: 'Dodge Run',
-  summary: 'A penguin belly-slides across an ice floe, jumping cracks and seals and ducking under swooping seagulls. The same course for everyone: furthest wins.',
-  controls: 'Jump: Space, W or ↑ (or click). Belly-slide: hold S or ↓. Pressing down in the air drops you faster.',
+  summary: 'A penguin belly-slides across an ice floe, jumping cracks and seals and sliding under swooping seagulls (some are too many to jump). It never stops speeding up, until nobody can keep up. The same course for everyone: furthest wins.',
+  controls: 'Jump: Space, W or ↑ (or click). Belly-slide: hold S or ↓ (you have to, under a pair of seagulls). Pressing down in the air drops you faster. It never stops getting faster.',
   minPlayers: 1,
   maxPlayers: LOBBY_MAX_PLAYERS,
-  tickHz: 0,
+  // The server runs everyone by its own clock (see above), and sees them crash, 15 times a second.
+  tickHz: 15,
   protocol: {
     toServer: {
       // Each must arrive, once, and they can arrive in any order: `n` numbers them.
@@ -107,24 +134,19 @@ export const dodgeRun = defineMinigame({
 
 // ---------------------------------------------------------------------------- the course
 
-// How fast everyone runs `seconds` into the run.
+// How fast everyone runs `seconds` into the run: always faster than a moment before.
 export function runSpeed(seconds: number): number {
-  return Math.min(RUN_MAX_SPEED, RUN_START_SPEED + RUN_ACCEL * seconds)
+  return RUN_START_SPEED + RUN_ACCEL * seconds
 }
-
-const FULL_SPEED_AT = (RUN_MAX_SPEED - RUN_START_SPEED) / RUN_ACCEL
-const FULL_SPEED_DISTANCE = RUN_START_SPEED * FULL_SPEED_AT + (RUN_ACCEL * FULL_SPEED_AT * FULL_SPEED_AT) / 2
 
 // How far along the course everyone is `step` steps into the run.
 export function runDistance(step: number): number {
   const seconds = (step * RUN_STEP_MS) / 1000
-  if (seconds >= FULL_SPEED_AT) return FULL_SPEED_DISTANCE + RUN_MAX_SPEED * (seconds - FULL_SPEED_AT)
   return RUN_START_SPEED * seconds + (RUN_ACCEL * seconds * seconds) / 2
 }
 
-// When the course gets to `distance`, in seconds.
+// When the course gets to `distance`, in seconds (only + - * / and a square root, so it is the same on every machine).
 function secondsAt(distance: number): number {
-  if (distance >= FULL_SPEED_DISTANCE) return FULL_SPEED_AT + (distance - FULL_SPEED_DISTANCE) / RUN_MAX_SPEED
   return (-RUN_START_SPEED + Math.sqrt(RUN_START_SPEED * RUN_START_SPEED + 2 * RUN_ACCEL * distance)) / RUN_ACCEL
 }
 
@@ -148,8 +170,8 @@ export class Course {
       if (pick === 'pair') this.obstacles.push({ x: this.next + PAIR_GAP, ...SHAPES.low, kind: 'low' })
       const width = pick === 'pair' ? PAIR_GAP + SHAPES.low.width : SHAPES[kind].width
       // The next is far enough on to land and jump again (a jump lasts 0.6 s), with a little more time at first.
-      const ease = Math.max(0, 1 - seconds / 40)
-      const gap = 0.64 + ease * 0.2 + this.random() * (0.3 + ease * 0.35)
+      const ease = Math.max(0, 1 - seconds / EASE_SECONDS)
+      const gap = 0.62 + ease * 0.16 + this.random() * (0.2 + ease * 0.3)
       this.next += runSpeed(seconds) * gap + width
     }
   }
@@ -162,11 +184,12 @@ export class Course {
 
   private pick(seconds: number): ObstacleKind | 'pair' {
     const roll = this.random()
-    if (seconds > 3 && roll < 0.27) return 'drone'
-    if (seconds > 8 && roll < 0.38) return 'high'
-    if (seconds > 12 && roll < 0.5) return 'pair'
-    if (roll < 0.62) return 'low'
-    if (roll < 0.8) return 'wide'
+    if (seconds > FLOCK_FROM && roll < 0.22) return 'flock'
+    if (seconds > DRONE_FROM && roll < 0.32) return 'drone'
+    if (seconds > HIGH_FROM && roll < 0.42) return 'high'
+    if (seconds > PAIR_FROM && roll < 0.54) return 'pair'
+    if (roll < 0.66) return 'low'
+    if (roll < 0.82) return 'wide'
     return 'tall'
   }
 }

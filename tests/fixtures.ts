@@ -44,6 +44,24 @@ export class FakeTimers implements Timers {
   }
 }
 
+// A page that is running sends its player's input every frame, which is what keeps the server from deciding the page has
+// gone quiet (see apps/server/src/input-watch.ts). This does the same on the fake clock: `set` an input and it is sent
+// at once and again every 50 ms, until another is set or the stream is stopped. (A test that wants a page to go quiet
+// stops the stream.)
+export function streamInput(timers: FakeTimers, send: (data: any) => void, everyMs = 50): { set(data: unknown): void; stop(): void } {
+  let current: unknown
+  const cancel = timers.every(everyMs, () => {
+    if (current !== undefined) send(current)
+  })
+  return {
+    set(data) {
+      current = data
+      send(data)
+    },
+    stop: cancel,
+  }
+}
+
 // A channel whose two ends are joined: what one emits, the other hears (at once, or when `deliver` is called).
 export class LoopbackChannel {
   readonly sent: Array<{ event: string; data: unknown; reliable: boolean }> = []

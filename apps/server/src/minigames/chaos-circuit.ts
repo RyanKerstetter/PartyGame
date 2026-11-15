@@ -5,6 +5,7 @@ import {
   CIRCUIT_FINISH_WAIT_MS,
   CIRCUIT_MAX_MS,
   crashCars,
+  draftOf,
   gridPositions,
   hasFinished,
   rankRace,
@@ -12,6 +13,7 @@ import {
   type Car,
   type CarInput,
 } from '../../../../packages/shared/src/minigames/chaos-circuit.js'
+import { InputWatch } from '../input-watch.js'
 import { defineServerMinigame } from '../minigame.js'
 
 type Racer = {
@@ -23,10 +25,12 @@ type Racer = {
   finishedAt: number | null
   crashes: number
   knocks: { barrier: number }
+  // How much slipstream it was in on the last tick, for everyone's pictures.
+  draft: number
 }
 
-// Chaos Circuit on the server: it drives every car by its player's input, crashes them into each other, and keeps
-// count of the laps.
+// Chaos Circuit on the server: it drives every car by its player's input (faster in another car's slipstream),
+// crashes them into each other, and keeps count of the laps.
 export default defineServerMinigame(chaosCircuit, (ctx) => {
   const grid = gridPositions(ctx.players.length)
   const racers = new Map<string, Racer>(ctx.players.map((player, index) => [player.id, {
@@ -37,10 +41,14 @@ export default defineServerMinigame(chaosCircuit, (ctx) => {
     finishedAt: null,
     crashes: 0,
     knocks: { barrier: 0 },
+    draft: 0,
   }]))
   const endsAt = CIRCUIT_COUNTDOWN_MS + CIRCUIT_MAX_MS
   let firstFinish: number | null = null
   let over = false
+  // A page that goes quiet (a tab in the background) has let go of the keys, whatever its last input said.
+  const watch = new InputWatch()
+  const idle: CarInput = { throttle: 0, steer: 0 }
 
   const end = (): void => {
     if (over) return
@@ -57,6 +65,7 @@ export default defineServerMinigame(chaosCircuit, (ctx) => {
     message(playerId, message) {
       const racer = racers.get(playerId)
       if (!racer || message.type !== 'input') return
+      watch.hear(playerId, ctx.now())
       // The same input comes many times (it is a stream), and an older one can arrive after a newer.
       const { seq, throttle, steer } = message.data
       if (seq <= racer.seq) return
@@ -72,8 +81,10 @@ export default defineServerMinigame(chaosCircuit, (ctx) => {
       const ms = Math.min(now, endsAt) - Math.max(now - dtMs, CIRCUIT_COUNTDOWN_MS)
       if (ms <= 0) return
       const all = [...racers.values()]
-      for (const racer of all) {
-        racer.car = stepCar(racer.car, racer.input, ms, racer.knocks)
+      // Everyone's slipstream is worked out from where everyone is now, before anyone moves.
+      for (const racer of all) racer.draft = draftOf(racer.car, all.filter((other) => other !== racer).map((other) => other.car))
+      for (const [id, racer] of racers) {
+        racer.car = stepCar(racer.car, watch.stale(id, now) ? idle : racer.input, ms, racer.knocks, racer.draft)
         racer.appliedMs += ms
       }
       for (let a = 0; a < all.length; a += 1) {
@@ -111,6 +122,7 @@ export default defineServerMinigame(chaosCircuit, (ctx) => {
           finishedAt: racer.finishedAt,
           crashes: racer.crashes,
           knocks: racer.knocks.barrier,
+          draft: round(racer.draft, 100),
         })),
       }
     },

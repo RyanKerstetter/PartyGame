@@ -21,6 +21,7 @@ import {
   type Robot,
   type Side,
 } from '../../../../packages/shared/src/minigames/robot-rumble.js'
+import { InputWatch } from '../input-watch.js'
 import { defineServerMinigame } from '../minigame.js'
 
 // A robot in a match, with whether its player is holding block and how far the server has got through their input.
@@ -46,6 +47,8 @@ export default defineServerMinigame(robotRumble, (ctx) => {
   let version = 0
   let matches: Match[] = []
   let roundDecidedAt: number | null = null
+  // A page that goes quiet (a tab in the background) has let go of block, whatever its last input said.
+  const watch = new InputWatch()
 
   const announce = (): void => {
     version += 1
@@ -112,7 +115,7 @@ export default defineServerMinigame(robotRumble, (ctx) => {
 
   // One tick of a match: whether each robot blocks, then attacks landing, then whether anyone has won.
   const fight = (match: Match, now: number): void => {
-    for (const robot of match.robots) applyBlock(robot, robot.wantsBlock, now)
+    match.robots.forEach((robot, side) => applyBlock(robot, robot.wantsBlock && !watch.stale(match.players[side], now), now))
     const [left, right] = match.robots
     resolveAttacks([left, right], now)
     for (const side of [0, 1] as const) {
@@ -136,6 +139,7 @@ export default defineServerMinigame(robotRumble, (ctx) => {
       if (!found) return
       const robot = found.match.robots[found.side]
       if (message.type === 'input') {
+        watch.hear(playerId, ctx.now())
         // The same input comes many times (it is a stream), and an older one can arrive after a newer.
         if (message.data.seq <= robot.seq) return
         robot.seq = message.data.seq

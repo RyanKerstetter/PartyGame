@@ -6,18 +6,27 @@ import { defineMinigame, delivery, message, rankStandings, type Standing } from 
 // the barriers, and crash into each other hard enough to spin. The first to finish three laps wins; everyone else has
 // a little while to finish after them, and is then placed by how far round they got.
 //
+// A car is the whole of its body, a box 32 long and 18 wide, for the barriers and for the other cars alike: a corner
+// clipping the barrier or another car is a knock, and swings the car round a little, where its side would have been
+// a clear miss for a round car. Tucked in close behind another car, a car is in its slipstream and drafts: it
+// is towed along, so it goes faster than it could alone, and can slingshot past (`draftOf`).
+//
 // The netcode is Coin Rush's: the server drives every car from the input each page streams, and each page predicts
 // its own car (`stepCar`, which knows the track's barriers but not the other cars: the server's crashes come in the
-// snapshots, eased in). How far round a car is (`progress`) is counted along the track's middle line, so going the
+// snapshots, eased in; the page works out the draft from where the others were in the newest snapshot, the server
+// from where they are). How far round a car is (`progress`) is counted along the track's middle line, so going the
 // wrong way takes it off again, and the barriers leave no short cuts.
 
 export const CIRCUIT_WIDTH = 1200
 export const CIRCUIT_HEIGHT = 800
 // Half the track's width.
 export const CIRCUIT_HALF_WIDTH = 64
-export const CAR_RADIUS = 15
 export const CAR_LENGTH = 32
 export const CAR_WIDTH = 18
+// The circle all of a car fits in: two cars further apart than twice this cannot be touching.
+export const CAR_RADIUS = Math.hypot(CAR_LENGTH / 2, CAR_WIDTH / 2)
+const HALF_LENGTH = CAR_LENGTH / 2
+const HALF_WIDTH = CAR_WIDTH / 2
 export const CIRCUIT_LAPS = 3
 export const CIRCUIT_COUNTDOWN_MS = 3_000
 // Once someone has finished, everyone else has this long to.
@@ -34,16 +43,34 @@ const DRAG = 1.35
 const GRIP = 6.5
 const STEER = 3.1
 const SPIN_DRAG = 3.5
-// How much speed into a barrier it bounces back with, and how hard a crash between cars is, and how much it spins.
+// How much speed into a barrier it bounces back with, and how hard a crash between cars is, and how much it spins
+// (from a crash, and, as a share of how far out along the car the corner that hit is, from a barrier).
 const BARRIER_BOUNCE = 0.45
 const CAR_BOUNCE = 0.85
 const CRASH_SPIN = 0.011
+const BARRIER_SPIN = 0.006
 // A knock harder than this (units a second) counts as a crash, for the sound.
 export const CIRCUIT_CRASH_SPEED = 90
 const STEP_SECONDS = 1 / 120
 
 // The top speed the cars reach (where the drag matches the engine), for the engine's sound.
 export const CAR_TOP_SPEED = ACCEL / DRAG
+
+// Drafting. A car whose nose is tucked in close behind another, going the same way, is towed: pulled along, at best
+// (right up behind, dead in line) by DRAFT_TOW (units a second, every second), on top of the engine. It does not
+// depend on the keys: a car that is rolling forward is pulled whether it is on the throttle or not, so it carries its
+// speed on, and with the throttle down its top speed is a third higher.
+// The slipstream is a strip behind the car in front, along the way it is moving: DRAFT_RANGE long (from where the two
+// touch), and DRAFT_WIDTH either side of its line (the tow gets weaker towards the edges and the far end). The car
+// in front has to be going faster than DRAFT_MIN_SPEED to make one, and the one behind has to be pointing the way it
+// goes, within DRAFT_ALIGNMENT (the cosine of the angle), so a car spun round or crossing the strip gets no tow.
+export const DRAFT_RANGE = 170
+export const DRAFT_WIDTH = 30
+export const DRAFT_MIN_SPEED = 140
+const DRAFT_TOW = ACCEL / 3
+const DRAFT_ALIGNMENT = 0.7
+// The top speed of a car at its best in a slipstream, with its throttle down.
+export const CAR_DRAFT_TOP_SPEED = (ACCEL + DRAFT_TOW) / DRAG
 
 // ---------------------------------------------------------------------------- the track
 
@@ -94,7 +121,7 @@ export const chaosCircuit = defineMinigame({
   id: 'chaos-circuit',
   name: 'Chaos Circuit',
   summary: `A ${CIRCUIT_LAPS}-lap race of light, slidey cars that crash into each other and spin. First across the line wins.`,
-  controls: 'W or ↑ to accelerate, S or ↓ to brake and reverse, A/D or ←/→ to steer.',
+  controls: 'W or ↑ to accelerate, S or ↓ to brake and reverse, A/D or ←/→ to steer. Tuck in right behind another car to draft: it tows you along, then slingshot past.',
   minPlayers: 1,
   maxPlayers: LOBBY_MAX_PLAYERS,
   tickHz: 60,
@@ -125,6 +152,8 @@ export const chaosCircuit = defineMinigame({
           // How many times they have crashed into another car, and into the barrier.
           crashes: z.number().int().nonnegative(),
           knocks: z.number().int().nonnegative(),
+          // How much of a slipstream it was in at the last tick (0 to 1, see `draftOf`).
+          draft: z.number().min(0).max(1),
         })),
       }),
     },
@@ -177,13 +206,69 @@ export function gridPositions(count: number): Car[] {
   })
 }
 
+// ---------------------------------------------------------------------------- the whole car
+
+type Point = { x: number; y: number }
+
+// The four corners of a car's body.
+export function carCorners(car: Pick<Car, 'x' | 'y' | 'angle'>): Point[] {
+  const fx = Math.cos(car.angle)
+  const fy = Math.sin(car.angle)
+  // Along the car, and across it.
+  const sx = -fy
+  const sy = fx
+  return [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([along, across]) => ({
+    x: car.x + fx * HALF_LENGTH * along + sx * HALF_WIDTH * across,
+    y: car.y + fy * HALF_LENGTH * along + sy * HALF_WIDTH * across,
+  }))
+}
+
+// How far a car's body reaches along a direction (a unit vector) from its middle.
+function reachAlong(car: Pick<Car, 'angle'>, ux: number, uy: number): number {
+  const fx = Math.cos(car.angle)
+  const fy = Math.sin(car.angle)
+  return HALF_LENGTH * Math.abs(ux * fx + uy * fy) + HALF_WIDTH * Math.abs(-ux * fy + uy * fx)
+}
+
+// How much slipstream `car` is in, from 0 (none) to 1 (right up behind another car, dead in line), from `others`: the
+// strongest of them counts. Nothing about it depends on the order the cars are in.
+export function draftOf(car: Pick<Car, 'x' | 'y' | 'angle'>, others: ReadonlyArray<Pick<Car, 'x' | 'y' | 'vx' | 'vy'>>): number {
+  const fx = Math.cos(car.angle)
+  const fy = Math.sin(car.angle)
+  let best = 0
+  for (const other of others) {
+    const speed = Math.hypot(other.vx, other.vy)
+    if (speed < DRAFT_MIN_SPEED) continue
+    // The way the car in front is going.
+    const ux = other.vx / speed
+    const uy = other.vy / speed
+    const alignment = fx * ux + fy * uy
+    if (alignment < DRAFT_ALIGNMENT) continue
+    const dx = car.x - other.x
+    const dy = car.y - other.y
+    // How far behind its middle, and from where the two cars touch (nose to tail), and how far to the side of its line.
+    const back = -(dx * ux + dy * uy)
+    const behind = back - CAR_LENGTH
+    const aside = Math.abs(-dx * uy + dy * ux)
+    if (back <= 0 || behind > DRAFT_RANGE || aside >= DRAFT_WIDTH) continue
+    const near = 1 - Math.max(0, behind) / DRAFT_RANGE
+    const inLine = 1 - aside / DRAFT_WIDTH
+    const facing = (alignment - DRAFT_ALIGNMENT) / (1 - DRAFT_ALIGNMENT)
+    const quick = Math.min(1, speed / CAR_TOP_SPEED)
+    best = Math.max(best, near * inLine * facing * quick)
+  }
+  return Math.min(1, Math.max(0, best))
+}
+
 // What a step of driving did, for the server to count.
 export type Knocks = { barrier: number }
 
-// A car after `ms` of its input: the engine, brakes, steering, grip, and the barriers. The server drives every car
-// with this, and the page predicts its own.
-export function stepCar(start: Car, input: CarInput, ms: number, knocks?: Knocks): Car {
+// A car after `ms` of its input: the engine, brakes, steering, grip, and the barriers. `draft` (0 to 1, see
+// `draftOf`) is how much slipstream it is in for all of it. The server drives every car with this, and the page
+// predicts its own.
+export function stepCar(start: Car, input: CarInput, ms: number, knocks?: Knocks, draft = 0): Car {
   const car = { ...start }
+  const tow = DRAFT_TOW * Math.min(1, Math.max(0, draft))
   const steps = Math.max(1, Math.round(ms / 1000 / STEP_SECONDS))
   const dt = ms / 1000 / steps
   const throttle = Math.min(1, Math.max(-1, input.throttle))
@@ -198,6 +283,8 @@ export function stepCar(start: Car, input: CarInput, ms: number, knocks?: Knocks
       if (forward > 20) forward += BRAKE * throttle * dt
       else forward = Math.max(-REVERSE_MAX, forward + REVERSE_ACCEL * throttle * dt)
     }
+    // The slipstream pulls a car that is rolling forward, whatever its keys are doing.
+    if (forward > 0) forward += tow * dt
     forward *= 1 - DRAG * dt
     sideways *= 1 - GRIP * dt
     // Steering turns the car as it rolls (backwards, the other way), and a spin from a crash dies away.
@@ -216,15 +303,31 @@ export function stepCar(start: Car, input: CarInput, ms: number, knocks?: Knocks
   return car
 }
 
-// The barriers: a car past the edge of the track is put back on it and bounces off. Then how far round it is.
+// The barriers: a car with any corner past the edge of the track is put back on it, by how far the furthest corner is
+// out, and bounces off; a corner that hits swings the car (a nose that clips the barrier is turned away from it, a
+// tail turned in). Putting it back can bring another corner out, so it is looked at again, a few times. Then how far
+// round it is, from the car's middle.
 function keepOnTrack(car: Car, knocks?: Knocks): void {
-  const near = nearestOnTrack(car.x, car.y, car.index)
-  const limit = CIRCUIT_HALF_WIDTH - CAR_RADIUS
-  if (near.distance > limit) {
-    const nx = (car.x - near.px) / near.distance
-    const ny = (car.y - near.py) / near.distance
-    car.x = near.px + nx * limit
-    car.y = near.py + ny * limit
+  let knocked = false
+  for (let pass = 0; pass < 3; pass += 1) {
+    let worst: { depth: number; nx: number; ny: number; rx: number; ry: number } | undefined
+    for (const corner of carCorners(car)) {
+      const edge = nearestOnTrack(corner.x, corner.y, car.index)
+      const depth = edge.distance - CIRCUIT_HALF_WIDTH
+      if (depth > 1e-6 && (!worst || depth > worst.depth)) {
+        worst = {
+          depth,
+          nx: (corner.x - edge.px) / edge.distance,
+          ny: (corner.y - edge.py) / edge.distance,
+          rx: corner.x - car.x,
+          ry: corner.y - car.y,
+        }
+      }
+    }
+    if (!worst) break
+    const { depth, nx, ny, rx, ry } = worst
+    car.x -= nx * depth
+    car.y -= ny * depth
     const into = car.vx * nx + car.vy * ny
     if (into > 0) {
       car.vx -= (1 + BARRIER_BOUNCE) * into * nx
@@ -232,9 +335,14 @@ function keepOnTrack(car: Car, knocks?: Knocks): void {
       // Scraping along it slows the car a little too.
       car.vx *= 0.97
       car.vy *= 0.97
-      if (knocks && into > CIRCUIT_CRASH_SPEED) knocks.barrier += 1
+      car.spin -= (BARRIER_SPIN * into * (rx * ny - ry * nx)) / HALF_LENGTH
+      if (knocks && !knocked && into > CIRCUIT_CRASH_SPEED) {
+        knocks.barrier += 1
+        knocked = true
+      }
     }
   }
+  const near = nearestOnTrack(car.x, car.y, car.index)
   let moved = near.index - car.index
   car.index = near.index
   if (moved > TRACK_SAMPLES / 2) moved -= TRACK_SAMPLES
@@ -242,20 +350,36 @@ function keepOnTrack(car: Car, knocks?: Knocks): void {
   car.progress += moved
 }
 
-// Two cars that touch crash: they bounce apart, and a knock from the side spins a car. Returns how hard it was (0 if
-// they did not touch).
+// Two cars whose bodies touch crash: they are pushed apart the way they overlap least, bounce, and a knock from the
+// side spins a car. Returns how hard it was (0 if they did not touch).
 export function crashCars(a: Car, b: Car): number {
   const dx = b.x - a.x
   const dy = b.y - a.y
-  const distance = Math.hypot(dx, dy)
-  if (distance >= CAR_RADIUS * 2) return 0
-  const nx = distance > 0 ? dx / distance : 1
-  const ny = distance > 0 ? dy / distance : 0
-  const overlap = (CAR_RADIUS * 2 - distance) / 2
-  a.x -= nx * overlap
-  a.y -= ny * overlap
-  b.x += nx * overlap
-  b.y += ny * overlap
+  if (dx * dx + dy * dy >= CAR_RADIUS * CAR_RADIUS * 4) return 0
+  // The separating axis test: two boxes are apart if there is a line (one of their own sides' directions, four in
+  // all) along which they do not overlap; if there is none they touch, and the axis with the least overlap is the way
+  // to push them apart.
+  let overlap = Number.POSITIVE_INFINITY
+  let nx = 1
+  let ny = 0
+  for (const angle of [a.angle, a.angle + Math.PI / 2, b.angle, b.angle + Math.PI / 2]) {
+    const ux = Math.cos(angle)
+    const uy = Math.sin(angle)
+    const between = dx * ux + dy * uy
+    const depth = reachAlong(a, ux, uy) + reachAlong(b, ux, uy) - Math.abs(between)
+    if (depth <= 0) return 0
+    if (depth < overlap) {
+      overlap = depth
+      // Pointing from a to b.
+      nx = between < 0 ? -ux : ux
+      ny = between < 0 ? -uy : uy
+    }
+  }
+  const push = overlap / 2
+  a.x -= nx * push
+  a.y -= ny * push
+  b.x += nx * push
+  b.y += ny * push
   const closing = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny
   if (closing >= 0) return 0
   const impulse = (-(1 + CAR_BOUNCE) * closing) / 2

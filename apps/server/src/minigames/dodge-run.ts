@@ -3,6 +3,7 @@ import {
   dodgeRun,
   rankRun,
   RUN_COUNTDOWN_MS,
+  RUN_INPUT_GRACE_MS,
   RUN_MAX_MS,
   RUN_SLACK_MS,
   RunnerSim,
@@ -21,8 +22,10 @@ type Runner = {
   claimed: { step: number; inputs: number }
 }
 
-// Dodge Run on the server: it runs every player's runner with the inputs their page sends, as far as the page says it
-// has (and no further than there has been time for), and so decides when each one crashed.
+// Dodge Run on the server: it runs every player's runner with the inputs their page sends, by its own clock (less the
+// time those inputs need to arrive), and sooner if the page says it has got further and the server has every input to
+// there. So it decides when each one crashed, and does not depend on a page saying so: a page that is not running (a
+// tab in the background) sends nothing, and its runner crashes as one that presses nothing does.
 export default defineServerMinigame(dodgeRun, (ctx) => {
   const seed = newSeed(ctx.random)
   const runners = new Map<string, Runner>(ctx.players.map((player) => [player.id, {
@@ -39,18 +42,36 @@ export default defineServerMinigame(dodgeRun, (ctx) => {
   const end = (): void => {
     if (over) return
     over = true
+    settle()
     ctx.finish(rankRun([...runners].map(([playerId, runner]) => ({ playerId, crashedAt: runner.sim.state.crashedAt })), maxStep))
   }
 
+  // Runs a runner on: with each input heard (in order), as far as the server's clock says, and further if the page says
+  // it has got further.
   const catchUp = (runner: Runner): void => {
     while (runner.heard.has(runner.added + 1)) {
       runner.sim.add(runner.heard.get(runner.added + 1)!)
       runner.added += 1
     }
-    // Only as far as the page has every input to, and as there has been time for.
-    if (runner.added < runner.claimed.inputs) return
-    const possible = stepAt(ctx.now() - roundSentAt - RUN_COUNTDOWN_MS + RUN_SLACK_MS)
-    runner.sim.runTo(Math.min(runner.claimed.step, possible, maxStep))
+    const sinceGo = ctx.now() - roundSentAt - RUN_COUNTDOWN_MS
+    // What the page vouches for: as far as it says it has got, if the server has every input it says it made (so it
+    // cannot have missed one), and as there has been time for.
+    const vouched = runner.added >= runner.claimed.inputs ? Math.min(runner.claimed.step, stepAt(sinceGo + RUN_SLACK_MS)) : 0
+    // And whatever the page says, the server's own clock, less what its inputs need to get here: a page that has said
+    // nothing has pressed nothing.
+    const due = stepAt(sinceGo - RUN_INPUT_GRACE_MS)
+    runner.sim.runTo(Math.min(Math.max(vouched, due), maxStep))
+  }
+
+  // At the end, every runner is run to the end with the inputs heard: nobody is still running who would have crashed.
+  const settle = (): void => {
+    for (const runner of runners.values()) {
+      while (runner.heard.has(runner.added + 1)) {
+        runner.sim.add(runner.heard.get(runner.added + 1)!)
+        runner.added += 1
+      }
+      runner.sim.runTo(maxStep)
+    }
   }
 
   const everyoneCrashed = (): boolean => [...runners.values()].every((runner) => runner.sim.state.crashedAt !== null)
@@ -60,6 +81,12 @@ export default defineServerMinigame(dodgeRun, (ctx) => {
       roundSentAt = ctx.now()
       ctx.broadcast('round', { seed, countdownMs: RUN_COUNTDOWN_MS })
       ctx.after(RUN_COUNTDOWN_MS + RUN_MAX_MS + RUN_SLACK_MS * 2, end)
+    },
+    // Every runner, by the clock, whether or not their page has said anything.
+    tick() {
+      if (over) return
+      for (const runner of runners.values()) if (runner.sim.state.crashedAt === null) catchUp(runner)
+      if (everyoneCrashed()) end()
     },
     message(playerId, message) {
       const runner = runners.get(playerId)

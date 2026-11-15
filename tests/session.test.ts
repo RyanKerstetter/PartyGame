@@ -174,7 +174,8 @@ test('coin rush streams snapshots, and moves a player by the direction they send
   session.receive('ann', runId, 'input', { seq: 1, x: 1, y: 0 })
   timers.advance(1000)
   const after = (snapshots.at(-1) as { data: { players: Array<{ id: string; x: number }> } }).data.players.find((player) => player.id === 'ann')
-  assert.ok(before && after && after.x > before.x + 200, `${before?.x} → ${after?.x}`)
+  // On ice a player speeds up gradually: about 117 units in the first second of a push from rest.
+  assert.ok(before && after && after.x > before.x + 80, `${before?.x} → ${after?.x}`)
   assert.ok(snapshots.length >= 70, `${snapshots.length} snapshots in four seconds`)
   session.end()
 })

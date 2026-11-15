@@ -7,9 +7,12 @@ import { seededRandom } from '../random.js'
 // lights up and plays, and everyone repeats it; the next round it is the same with one more on the end, played a
 // little faster.
 // The first mistake (or running out of time) puts a player out. The last one in wins; alone, see how far you get.
+// Players who got equally far are told apart by speed: whoever repeated the last sequence they got right faster
+// (from when it finished playing to their last press) comes out ahead.
 //
 // Everyone gets the same sequence, made on both sides from a seed. Each page plays it and takes its player's presses
-// on its own clock, from when the round arrives, and sends them; the server checks them.
+// on its own clock, from when the round arrives, and sends them with how long they took; the server checks them (and
+// that nobody took less time than there has been, all told).
 
 export const ECHO_PADS = 9
 export const ECHO_START_LENGTH = 3
@@ -20,6 +23,8 @@ export const ECHO_LEAD_MS = 500
 export const ECHO_BETWEEN_MS = 1_000
 // Allowance for timers on the two sides not firing exactly when asked.
 export const ECHO_SLACK_MS = 400
+// No answer takes longer than this (the most time anyone is given is a little under a minute).
+export const ECHO_MAX_ANSWER_MS = 120_000
 
 const Round = z.number().int().min(1).max(ECHO_MAX_LENGTH)
 const Pad = z.number().int().min(0).max(ECHO_PADS - 1)
@@ -34,8 +39,13 @@ export const echoSequence = defineMinigame({
   tickHz: 0,
   protocol: {
     toServer: {
-      // The pads the player pressed, in order: all of them, or up to their mistake, or as far as they got in time.
-      answer: message(z.object({ round: Round, pads: z.array(Pad).max(ECHO_MAX_LENGTH) }), delivery.acked),
+      // The pads the player pressed, in order: all of them, or up to their mistake, or as far as they got in time. And
+      // how long it took on the page, from when the sequence finished playing to the last press (for a tie).
+      answer: message(z.object({
+        round: Round,
+        pads: z.array(Pad).max(ECHO_MAX_LENGTH),
+        ms: z.number().finite().nonnegative().max(ECHO_MAX_ANSWER_MS),
+      }), delivery.acked),
     },
     toClient: {
       round: message(z.object({
@@ -88,14 +98,21 @@ export function echoPads(seed: number, length: number): number[] {
   return pads
 }
 
-// The longest sequence repeated first; those out in the same round share a place.
-export function rankEcho(records: ReadonlyArray<{ playerId: string; best: number; out: boolean }>): Standing[] {
+// The longest sequence repeated first, and of those who got equally far, whoever took less time to repeat the last
+// sequence they got right (`ms`, null if they got none). Only those who got equally far, and took exactly as long, share
+// a place.
+export function rankEcho(records: ReadonlyArray<{ playerId: string; best: number; out: boolean; ms: number | null }>): Standing[] {
   const left = records.filter((record) => !record.out).length
-  return rankStandings(records.map(({ playerId, best, out }) => ({
-    playerId,
-    score: best + (out ? 0 : 0.5),
-    detail: !out && left === 1 && records.length > 1
-      ? `Last one in (${best} long)`
-      : best === 0 ? 'Missed the first' : `Repeated ${best} long`,
-  })), 'higher')
+  return rankStandings(records.map(({ playerId, best, out, ms }) => {
+    const took = best === 0 || ms === null ? '' : `${(ms / 1000).toFixed(2)} s`
+    return {
+      playerId,
+      // The length is what counts (a player still in is half a length ahead of one who is out at the same length), and
+      // the time breaks a tie: a whole number of milliseconds, never as much as the million that stands for a length.
+      score: (best + (out ? 0 : 0.5)) * 1_000_000 - (best === 0 ? 0 : Math.round(ms ?? 0)),
+      detail: !out && left === 1 && records.length > 1
+        ? `Last one in (${best} long${took ? `, ${took}` : ''})`
+        : best === 0 ? 'Missed the first' : `Repeated ${best} long${took ? ` in ${took}` : ''}`,
+    }
+  }), 'higher')
 }

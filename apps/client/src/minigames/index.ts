@@ -15,6 +15,7 @@ const loaders: Readonly<Record<string, () => Promise<{ default: AnyClientMinigam
   'tug-of-war': () => import('./tug-of-war.ts'),
   stack: () => import('./stack.ts'),
   'ring-out': () => import('./ring-out.ts'),
+  crossfire: () => import('./crossfire.ts'),
   'dodge-run': () => import('./dodge-run.ts'),
   'duck-shoot': () => import('./duck-shoot.ts'),
   tanks: () => import('./tanks.ts'),
@@ -23,6 +24,10 @@ const loaders: Readonly<Record<string, () => Promise<{ default: AnyClientMinigam
   'echo-sequence': () => import('./echo-sequence.ts'),
   'hammer-throw': () => import('./hammer-throw.ts'),
   'coin-recall': () => import('./coin-recall.ts'),
+  'bumper-cars': () => import('./bumper-cars.ts'),
+  'pack-it': () => import('./pack-it.ts'),
+  'two-cars': () => import('./two-cars.ts'),
+  dodgeball: () => import('./dodgeball.ts'),
 }
 
 export const clientMinigameIds: readonly string[] = Object.keys(loaders)

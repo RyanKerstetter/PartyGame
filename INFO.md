@@ -62,6 +62,7 @@ packages/shared/src/
     robot-rumble.ts      Robot Rumble (real-time tournament): protocol, back and forward, attacks and blocks
     stack.ts             Tower Stack: protocol, the sliding block, cutting off the overhang
     ring-out.ts          Ring Out (turn-based): protocol, the platform, the turn's physics (the same on both sides)
+    crossfire.ts         Crossfire (turn-based): protocol, the arena, where a player may stand, the beams and who they hit
     dodge-run.ts         Dodge Run: protocol, the course from a seed, a runner's steps (the same on both sides)
     duck-shoot.ts        Duck Shoot (real-time): protocol, every duck's flight from a seed, hitting one
     tanks.ts             Tank Battle (real-time): protocol, the arena's walls, driving and shells
@@ -74,6 +75,10 @@ packages/shared/src/
     echo-sequence.ts     Echo Sequence: protocol, the sequence from a seed, its pace
     coin-recall.ts       Coin Recall: protocol, where the coins are (from a seed), ranking
     tug-of-war.ts        Tug of War (real-time tournament): protocol, the rope, counting clicks, who has won
+    bumper-cars.ts       Bumper Cars (real-time): protocol, the shrinking ice, sliding, the exaggerated knocks
+    pack-it.ts           Pack It: protocol, the puzzle from a seed (board and pieces), turning pieces, checking a layout
+    two-cars.ts          Two Cars: protocol, the road from a seed, the cars' steps (the same on both sides)
+    dodgeball.ts         Dodgeball (real-time): protocol, teams, the court's halves, balls, throws and hits
 
 apps/server/src/
   index.ts               HTTP lobby API and Geckos connections
@@ -81,6 +86,7 @@ apps/server/src/
   jukebox.ts             Jukebox: a lobby's song queue, requests, bans and what is playing (no network in it)
   youtube.ts             lookupVideo: a video's title and channel from YouTube's oEmbed address
   minigame-run.ts        MinigameRun: one play of a minigame (ready, timers, validation, tick/snapshot loops)
+  input-watch.ts         InputWatch: whether a page has gone quiet (a tab in the background), so its input stops counting
   minigame.ts            the server half's contract (MinigameServerContext, defineServerMinigame)
   minigames/             each minigame's server half, and index.ts listing them
 
@@ -197,7 +203,8 @@ their first click or key. The jukebox's music is separate: it has its own volume
 Anyone in a lobby can paste a YouTube link and it plays for the whole lobby at once, in the lobby and through a party.
 **♪ Jukebox** in the lobby's bar and in the party bar opens one panel (`#jukebox`, over either screen): what is
 playing (with its video and how far through it is), the queue, a box to add a song, the listener's own volume, and the
-leader's controls.
+leader's controls. It closes with its Close button, Escape, the Jukebox button again, or a press anywhere outside it
+(which still does what it was for).
 
 - **Adding.** Watch, `youtu.be`, shorts, embed, live and music.youtube.com links all work (`parseYouTubeVideoId` in
   `packages/shared/src/jukebox.ts`). The server asks YouTube's oEmbed address for the title and channel
@@ -264,7 +271,7 @@ Put a counter in the data if order matters.
 ### Turn-based and real-time
 
 **Event-driven minigames** (Split Second, Quick Draw, Perfect Circle, Estimation, Color Mixer, Tower Stack,
-Ring Out, Color Clash, Echo Sequence, Hammer Throw, Coin Recall) use `tickHz: 0` and no snapshot. They send events, set deadlines with `ctx.after`, and time things on the page where fairness matters. Split
+Ring Out, Crossfire, Color Clash, Echo Sequence, Hammer Throw, Coin Recall) use `tickHz: 0` and no snapshot. They send events, set deadlines with `ctx.after`, and time things on the page where fairness matters. Split
 Second times each player's press on their own page, from the frame GO was shown on to the press event's timestamp, so
 latency does not count; the server only rejects a time longer than it could be (`latestPossibleMs`). Tower Stack,
 Color Clash, Quick Draw and Hammer Throw time each drop, answer, press and hold the same way. Nothing tells a page when anyone else pressed in Split Second:
@@ -278,6 +285,34 @@ protocol's `hz`. Snapshots are taken just after a tick (so `hz` can be at most `
 the state in each is the state at its time. Pages keep them in a `SnapshotBuffer` (`snapshots.ts`) and draw other
 players `INTERPOLATION_MS` (100 ms) behind `ctx.serverNow()`, between the two snapshots either side of that moment
 (`buffer.around(time)`). Snapshots go to every player every time, so keep them small.
+
+**A page that goes quiet does not hold anything up.** A browser stops running a background tab's frames, so a hidden page
+draws nothing, runs nothing and sends nothing, and it cannot say that its player crashed, or that the keys it last
+had down are up. The server must not depend on a page to say such things: it decides everything from its own clock and
+what it has heard. Two rules follow, and a new game should keep them:
+
+- *Never wait for a page to report a death, a finish or a step of progress.* Dodge Run is the example (Two Cars
+  works the same way, with the same grace): the server runs
+  every runner by its own clock (`tickHz` 15), as far as the time since GO less `RUN_INPUT_GRACE_MS` (1 s: the time the
+  inputs of that moment need to arrive), with the inputs it has. A page that says nothing is a runner who presses
+  nothing, and crashes at the first obstacle, so it is out within a second or so of where it would have been. A page's
+  claim of how far it has got (`progress`, `crashed`) can only make the server run it sooner, never later, and only as
+  far as the server has every input the page says it made and as there has been time for. An input for a step the
+  server has already run past is too late and is not used (which also limits how far back a page can put one). The page
+  takes the server's word if it finds the page's own player crashed (`snapshot` in `dodge-run.ts`). A run is settled
+  at its end (every runner is run to the end with what was heard), so nobody is "still running" who would have crashed.
+- *A held input goes stale.* A game that keeps a player's last input and applies it every tick (Coin Rush, Crumble,
+  Chaos Circuit, Tank Battle, Robot Rumble's block, Bumper Cars, Dodgeball's movement) uses an `InputWatch` (`apps/server/src/input-watch.ts`): every
+  `input` message, new or repeated, says the page is running (`watch.hear`), and a player not heard from for
+  `INPUT_STALE_MS` (500 ms) is moved by the idle input (no push, throttle, turn or block) until they are heard again. A
+  page sends its input every frame while it is running, so this is only ever a page that is not. The prediction is
+  unaffected (a page that is running sends every frame; the `seq`/`ms` of the snapshots still count the time). One-off
+  messages (a shot, a click, a drop) have no "still" and are not watched. In tests, `streamInput` (`tests/fixtures.ts`)
+  streams like a page, and `tests/silent-pages.test.ts` has a test for each game; a test that sends one input and then
+  lets time pass is a page that went quiet.
+
+The other games need neither: they end on a server timer or when a match is decided on the server, and a page that
+does nothing only does nothing (it scores nothing, or is not blocking, or falls with its tile).
 
 **Your own player is predicted**, or it would move a round trip, a tick and the 100 ms later than the key (about
 200 ms, even on one machine). `apps/client/src/minigames/prediction.ts` has the pieces:
@@ -294,9 +329,9 @@ players `INTERPOLATION_MS` (100 ms) behind `ctx.serverNow()`, between the two sn
    eases the difference in over ~80 ms rather than jumping.
 
 Coin Rush and Crumble both do all four in a few dozen lines; start a new real-time game from whichever is closer. Tank
-Battle and Chaos Circuit predict a tank and a car the same way (the state is a pose and a velocity rather than a point,
+Battle, Chaos Circuit and Coin Rush (a skater on ice) predict a tank, a car and a skater the same way (the state is a pose and a velocity rather than a point,
 and `step` is the shared driving function, which knows the walls but not the other players: crashes come from the
-server and are eased in). A button press that must not be lost in an input stream goes in it as a count (Tank
+server and are eased in; the one thing a car takes from the others is its slipstream, below). A button press that must not be lost in an input stream goes in it as a count (Tank
 Battle's `shots`), so a later message carries an earlier press. A press is either acted on when it arrives or
 dropped: Tank Battle does not keep a shot pressed during the reload for later, and the page does not count one.
 
@@ -323,9 +358,19 @@ the rest with the same shared code as the server, from `seededRandom` (`packages
   That code uses only + - * / and square roots, which every JavaScript engine works out bit for bit alike, so the turn
   a page shows is the turn the server ran. (Sines, cosines and `Math.hypot` are allowed to differ between engines in
   the last digit, so code that must agree exactly avoids them.)
+- Crossfire's server works out the whole turn (`runTurn`: everyone moves, then everyone fires) and sends who stood
+  where, who aimed which way, and who was hit. The pages show that and work out nothing themselves, except where the
+  page's own spot will be (`clampSpot`, the same function the server uses, so the page shows what the server will do).
+  The beams' aim and the kills use sines and cosines, which is fine because only the server decides who is hit.
+- Chaos Circuit's drafting (`draftOf`) is worked out by the server each tick, for every car, from where the cars are,
+  and sent in the snapshots (`draft`, for everyone's pictures). The page predicts its own car with it too, from where the
+  others were in the newest snapshot gone on in a straight line (the prediction does not know the others otherwise), so
+  what it predicts is a little out when a car in front changes speed, and the next snapshot corrects it as always.
 - Dodge Run's page runs its own runner in fixed 5 ms steps and sends each jump and duck with its step. The server runs
-  the same steps with the same inputs (`RunnerSim`), as far as the page says it has got (and no further than there has
-  been time for), so it decides when a player crashed from what they did, not from what their page claims. It also
+  the same steps with the same inputs (`RunnerSim`), by its own clock (a second behind it, for the inputs to arrive) and
+  sooner as far as the page says it has got and no further than there has been time for, so it decides when a player
+  crashed from what they did, not from what their page claims, and not from whether their page says anything (see "A page
+  that goes quiet does not hold anything up", above). It also
   passes every input on to everyone else (`moved`), and each page runs every other player the same way, 200 ms behind
   its own clock (by when their inputs have arrived), so they run smoothly rather than jumping on with each snapshot.
   An input that arrives later than that has that player's run made again from the start.
@@ -344,13 +389,32 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   `coverage² × (0.6 × roundness + 0.4 × size)`, from the least-squares circle through your stroke: roundness is its
   mean wobble (×5), size is how far its radius is from the target's (×2), and coverage is how much of the way round it
   goes, in 10° slices. Where on the board you draw does not matter. The weights are constants in `circle-draw.ts`.
-- **Coin Rush** (`coin-rush`). The real-time example: 30 s of running round an arena with WASD or the arrow keys,
-  picking up coins. Most coins wins. It ticks at 60 Hz, streams input up to 60 times a second, sends 20 snapshots a
-  second, and predicts your own player (see above). Remove it (its three files and three list entries) once you have
-  real-time games of your own.
+- **Coin Rush** (`coin-rush`). The real-time example: 30 s of sliding round a sheet of ice with WASD or the arrow keys,
+  picking up coins. Most coins wins. **The ice is very slippery**: the keys push (300 units a second, each second)
+  rather than steer, and the ice slows a player by 0.8 of their speed a second, so the top speed is 375 and a player
+  who lets go at it glides on some 470 units; stopping or turning means pushing back. The step is worked out exactly
+  (`stepPlayer`), so it comes out the same however it is cut up, which the page's prediction needs. The walls bounce a
+  player (with 0.55 of their speed; a slow one just stops). **Players bounce off each other** (`collide`, run by the
+  server each tick after everyone has moved, twice over so a pile-up settles): two that overlap are pushed apart, and if
+  they are coming together the speed along the line between them is swapped (they weigh the same) less a tenth, so a
+  moving one hitting a still one stops nearly dead and sends the other off, and a glancing knock changes only the part
+  along the line. Nothing goes faster than 620. The snapshots carry each player's velocity (the page's prediction
+  starts from it); the page does not predict knocks between players, so a knock reaches your own player about half a
+  round trip late and the next snapshot's correction eases it in (as Chaos Circuit's crashes do). The page draws the
+  sheet of ice (just ice: a glare, scratches and a white border, no hockey-rink markings), a coloured mark on the ice behind each skater, a spinning gold `$` coin with a
+  glow and a twinkle (13 across, the size it is picked up at), a "+1" where the page's own player took one, and a
+  thump (`sfx.bump`, louder for a harder knock, quieter when the page's own player is not in it) when two skaters come
+  together. It ticks at 60 Hz, streams input up to 60 times a second, sends 20 snapshots a second, and predicts your
+  own player (see above). Remove it (its three files and three list entries) once you have real-time games of your
+  own.
 - **Crumble** (`crumble`). Everyone starts on a random tile of a 20 × 12 floor. A tile falls 1 s after anyone first
   steps on it, so you have to keep moving, but you can go as slowly as that allows to save tiles. Step onto a hole, or
-  stay on a tile until it goes, and you fall. The last one standing wins; everyone else is ranked by how long they
+  stay on a tile until it goes, and you fall. What holds you up is a small square round your middle (8 units either
+  way, `CRUMBLE_FOOT`; the disc drawn is 12): you fall only when every tile it is over has gone, and it steps on every
+  tile it is over. So going diagonally past a corner whose other two tiles have gone only takes crossing within the
+  foot's reach of the corner (the path can be off the exact diagonal by up to 16 units) instead of exactly through it,
+  while the price is that touching a corner or an edge starts the timers of the tiles beside it too; going straight,
+  the foot steps on a tile as early as it is held up by one after, so nothing changes there. The last one standing wins; everyone else is ranked by how long they
   lasted. Alone, you play until you fall. It ends after 2 minutes at most, shared by whoever is still standing. The
   floor goes in each snapshot as a string of which tiles have fallen, plus when each crumbling one was stepped on
   (about 500 bytes). The sizes, speed and fall time are constants in `crumble.ts`.
@@ -392,17 +456,49 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   while aiming), and anyone beyond the new edge falls too, the moment the shrinking edge reaches them (so the nearer
   the middle, the later). The last one standing wins. Everyone else ranks by when they fell, to the step: so if the
   last ones all go out in the same turn, the last of them to fall wins.
+- **Crossfire** (`crossfire`). Turn by turn like Ring Out, for 2 to 8 on a round arena, but with beams instead of
+  pushes. Each turn everyone plans in secret within 9 s: press where you want to stand and drag from there to aim (let go
+  to lock it in; do it again to change it). You have to fire: a press let go of without a drag places the spot but sends
+  nothing (a plan sent before stands; press on the spot again to aim from it), and a spot placed but not aimed when
+  the time is nearly up is aimed at random and sent. Someone who sends no plan at all stays where they are and fires at
+  random (the server picks the angle: `ctx.random`). The first turn you can stand anywhere on the arena (a player who
+  does not plan is put at a place evenly round it); after that only within 150 of where you are in the second turn, and
+  10 less each turn (to 40 at the least, from turn 13: `crossfireReach`), so late in a game you can hardly move (the
+  dashed circle shows it: the spot is cut short at the circle's edge, and at the arena's), so nobody crosses the arena
+  in a turn. When everyone has
+  planned, or the time is up, everyone's plan is shown for a second, then everyone moves at once, then everyone fires
+  from where they now are: a beam goes right across the arena the way they aimed, through everyone in its way (not
+  behind where it starts). Anyone any part of whose disc it touches is out, even if they fired too, so two players who
+  fire at each other both go. Beams start 3 either side of their line and get 1.5 wider every turn, to 30. **The arena
+  shrinks**: from the second turn its radius is 15 less each turn (320 to 110 at the least, from turn 15: `arenaRadius`),
+  so there is less and less room to hide in. The server moves anyone past the new edge in to it at the start of the turn
+  (`keepInside`) and sends the new radius and where everyone now is, so everyone plans from the same places; the page
+  shows the edge closing in (going from grey to red) and the discs sliding in with a rumble. A beam ends at the arena as
+  it is. It ends after 20 turns anyway, and whoever is left shares the win. The last one standing wins, and those who go
+  out in the same turn share a place. The sizes, reach (and how it shrinks), times, arena shrinking and beam widths are constants in `crossfire.ts`.
 - **Dodge Run** (`dodge-run`). A penguin on ice: a penguin belly-slides across an ice floe under the northern lights
   (drawn in `dodge-run-art.ts`; each player's penguin has a scarf in their colour). Everyone slides the same endless
-  course at once, fast and getting faster (450 to 1100 units a second, 14 faster each second). Jump the barriers, which
-  are seals (a pup, or a big one up out of a hole) and cracks in the ice (Space, W, ↑ or a click; some come in close
-  pairs, cleared in one jump), belly-slide under the swooping seagulls at head height (hold S or ↓), and do not jump
-  into the high gliding ones. Seagulls come from 3 s in and high ones from 8 s. Pressing down in the air drops you
-  faster. The look is only the pictures: the rules, sizes and timings are the same as before. Everyone else is drawn faintly where they
-  are on the course a moment ago, a little behind you. Furthest wins; it ends when everyone has crashed, or after 150 s. Obstacles are
-  never closer together than a jump and a little more, and a bot that only reacts to what is ahead gets through 150 s
-  of every course tried, so it is always possible, just very fast. The speeds and gaps are constants in
-  `dodge-run.ts`.
+  course at once, fast and getting faster: it starts at 540 units a second and is 24 faster each second, **with no top
+  speed**, so it never stops (1260 at 30 s, 1980 at a minute, 4140 at the 150 s the run is cut off at: a runner sees 710
+  units ahead, so a minute in that is about a third of a second of warning). A penguin that runs into something goes up in
+  a burst where it hit (`drawCrash`, as in Two Cars), the page's own with a shake. Everyone else is drawn faintly by drawing
+  them solid on a layer of their own and laying that over the scene at 40%, so a penguin does not show darker where
+  its own shapes overlap. Jump the barriers, which
+  are seals (a pup, or a big one up out of a hole; brown with a pale belly, and a thin soft dark edge like the
+  seagulls', so they show against the ice, sea and icebergs) and cracks in the ice (Space, W, ↑ or a click; some come in close pairs, cleared in one jump), belly-slide
+  under the swooping seagulls at head height (hold S or ↓), and do not jump into the high gliding ones. **Sliding is
+  required** for a flock: two seagulls one above the other, 80 tall from 34 up, higher than the 103 any jump reaches, so
+  it cannot be jumped however it is timed (a test jumps it from every distance), only slid under. A flock is one
+  obstacle in five once they start (3 s in); single swooping seagulls come from 1.5 s, high ones from 4 s and close
+  pairs of barriers from 6 s, and the extra room at the start fades out over 12 s. The obstacles are dense: the gap
+  between one and the next is 0.62 s of running at the least (a jump is 0.6 s), 0.82 s on average once the start has
+  eased off. **Nothing in the course is impossible** (a bot that only reacts to what is ahead, jumping and sliding for
+  drones and flocks, gets through all 150 s of every course tried): what ends a run is the speed, which never stops
+  growing, until nobody can keep up. Pressing down in the air drops you faster. Everyone else is drawn faintly where
+  they are on the course a moment ago, a little behind you. Furthest wins; it ends when everyone has crashed, or after
+  150 s. The distant icebergs have their feet below the edge of the floe (the nearer layer further down), so they sit
+  behind it rather than hovering above. The speeds and gaps are constants in `dodge-run.ts` (`RUN_START_SPEED`,
+  `RUN_ACCEL`).
 - **Duck Shoot** (`duck-shoot`). Ducks fly up out of the reeds for 45 s, zigzag about and fly off after 3.5 to 6.5 s.
   Click to shoot (once every 350 ms); the first shot to reach a duck gets it, and most ducks wins. Everyone sees
   everyone's crosshair. There are 8 ducks and 9 more per player. How hard it is lives at the top of `duck-shoot.ts`:
@@ -416,10 +512,19 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   wins; after 3 minutes, those left rank by hits left.
 - **Chaos Circuit** (`chaos-circuit`). A 3-lap race on a winding track with barriers. W/↑ accelerates, S/↓ brakes and
   reverses, A/D or ←/→ steers. The cars slide in the corners, bounce off the barriers and crash into each other: a
-  knock from the side sends a car spinning. How far round each car is counts along the track's middle line, so going
+  knock from the side sends a car spinning. A car is the whole of its 32 × 18 body for the barriers and for the other cars
+  (not a circle round its middle): a car lying along a barrier gets closer to it than one nose on, a corner that clips a
+  barrier swings the car (a nose that hits is turned back out, a tail turned in), and two cars touch nose to tail at a car
+  length and side by side at a car width. **Drafting**: a car tucked in close behind another, pointing the way it is going,
+  is in its slipstream: up to 170 behind its tail and 30 either side of its line (strongest right up behind, in line, and
+  weaker out to the edges), so it is towed along: pulled forward by up to a third of the engine's push, whatever its keys
+  are doing, for as long as it is rolling forward (not only with the throttle down), and with the throttle down a top speed
+  up to a third higher. Use it to catch the car in front and slingshot past. The slipstream itself is not drawn (so where
+  it is is something to learn); the page shows streaks past any car in one, and "Drafting!" in the banner for the page's
+  own car. How far round each car is counts along the track's middle line, so going
   backwards takes it off again. Once someone finishes, the rest have 15 s; then the others are placed by how far round
-  they got. The handling numbers and the track's corners are constants in `chaos-circuit.ts` (no two stretches of it
-  may come within a track's width of each other).
+  they got. The handling numbers, the car's size, the drafting numbers and the track's corners are constants in
+  `chaos-circuit.ts` (no two stretches of it may come within a track's width of each other).
 - **Color Clash** (`color-clash`). 24 colour words (RED, BLUE...) each printed in a coloured ink, the same words for
   everyone. Accept a word (← or A) if its ink is the colour it names, reject it (→ or D) if not. Each answer shows
   right or wrong at once, and everyone sees how far through everyone else is. Fewest mistakes wins, and of those with
@@ -437,7 +542,10 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   A press before DRAW, or within 100 ms of it (nobody reacts that fast, as in a sprint start), is a false start,
   and the round goes to the other. A round where both false-start, neither fires, or both fire at exactly the same
   moment is played again. The first to win 3 rounds wins the duel; one that goes 9 rounds is settled by who has won
-  more (or a coin). The timings are constants in `quick-draw.ts`.
+  more (or a coin). A round's result shows the time each duellist fired in over their head, and who won across the top
+  (made smaller if a long name would not fit, and kept clear of the times). The page's own time is its own timing, so a
+  player who fired after the server had already decided the round (the other was quicker, and the message took a while)
+  still sees what they fired in, rather than "Too slow". The timings are constants in `quick-draw.ts`.
 - **Estimation** (`estimation`). Three rounds, one of each kind in a random order. Dots (15 to 150) flash for 1.5 s:
   type how many. An angle (20 to 160 degrees) or a line is shown for 2 s and hidden: drag a slider until the one you
   make (turned another way) is the same, and lock it in. You have 12 s. How far off counts as a share of the answer
@@ -464,21 +572,82 @@ where timers fire on a ~15.6 ms grid. Ticks there are uneven, so `tick` is given
   the 40-degree sector or it is a foul, and only one let go of dead centre goes the whole way: at the sector's edge it
   loses 30%. The longer the spin, the further, but the shorter the moment to let go: about 55 ms a turn after 4 s,
   35 ms after 6 s. A readout by the circle says how far it would go now, and a bar how long is left. Each throw starts
-  from another place on the circle. The longest fair throw wins.
-- **Echo Sequence** (`echo-sequence`). Nine plain pads in a 3 × 3 grid, alike but for where they are and the note
-  each plays (soft, low notes up a pentatonic scale from G3). A sequence lights up and plays (3 long to start, one
+  from another place on the circle. Everyone's throws are marked on everyone's field, the fouls too (a cross in the
+  thrower's colour with their name; the page's own are grey). The longest fair throw wins.
+- **Echo Sequence** (`echo-sequence`). Nine plain pads in a 3 × 3 grid, spaced well apart (a click a little off lands between
+  them, not on the wrong one), alike but for the small number in the middle of each (the key that presses it) and the
+  note each plays (soft, low notes up a pentatonic scale from G3). A sequence lights up and plays (3 long to start, one
   longer each round, a little faster each time: 430 ms a pad at first, down to 220 ms), then everyone repeats it by
   clicking the pads or pressing 1 to 9 (left to right, top row first; the number pad as it is laid out). The time to repeat it grows a little faster than the sequence does: `ECHO_INPUT_BASE_MS + ECHO_INPUT_LINEAR_MS × length + ECHO_INPUT_QUADRATIC_MS × length²` in `echo-sequence.ts` (2 s + 600 ms and 2 ms a pad: 3.8 s for 3, 8.2 s for 10, 14.8 s for 20, 21.8 s for 30; set the last to 0 for a straight line). A bar along the bottom of the page shows the time left, emptying from the right and red for the last 3 s; it stops when you finish or slip, to show what you had left. The first mistake, or running out of time, puts you out; the last one in wins, and those out in
-  the same round share a place. Everyone gets the same sequence.
+  the same round are told apart by speed: of those who got equally far, whoever repeated the last sequence they got right
+  faster (from when it finished playing to their last press) is ahead, and only those who took exactly as long share a
+  place. Each page times its own player (the presses' own time stamps) and sends it with the answer; the server cuts a
+  claim down to the time there has been, as it does in Split Second. Those who missed the first have no time and share
+  the place. The time is in everyone's result ("Repeated 5 long in 4.21 s"). Everyone gets the same sequence.
 - **Tug of War** (`tug-of-war`). A knockout tournament for 2 to 8, run like Slingshot's (the same bracket, byes and
-  watching). Two players hold a rope over a mud pit, with a ribbon in the middle. Every click (or press of Space)
-  pulls it a little towards the one who clicked (3 units; the lines are 100 out, so a lead of 34 clicks): the rope is
-  simply the difference in clicks. Pull the ribbon past your line and you win, and the other goes in the mud; if
-  nobody has after 30 s, whoever has it on their side wins (level, whoever clicked more; still level, a coin). The
-  page streams its click count, and the server counts no more than 16 clicks a second (and a burst of 3), so holding a
-  key or a script does no better than a quick hand. The page moves the rope by its own clicks at once.
+  watching). Two players hold a rope over a mud pit, with a ribbon in the middle. Every mouse click pulls it a little
+  towards the one who clicked (3 units; the lines are 100 out, so a lead of 34 clicks): the rope is simply the
+  difference in clicks. Only clicks count: no keys (so a held key cannot repeat), and only the main button. Pull the
+  ribbon past your line and you win, and the other goes in the mud; if nobody has after 30 s, whoever has it on their
+  side wins (level, whoever clicked more; still level, a coin). The page streams its click count and the server takes
+  it as it is, never back: there is no limit on clicks a second (the server cannot tell a click from anything else, so
+  a page that lies about its count wins; the game trusts the pages). The page moves the rope by its own clicks at once.
 - **Coin Recall** (`coin-recall`). An 11 × 11 board with 20 gold coins on it, the same for everyone, shown for 3 s
   and then closed. Each player then has 20 guesses (as many as there were coins) and 30 s: click the squares you
   remember coins on, one at a time. Each guess is final, and shows at once whether it found a coin. At the end every
   coin is shown, the missed ones faintly. Most coins found wins; of those level, whoever finished guessing sooner. The
   numbers are constants in `coin-recall.ts`.
+- **Bumper Cars** (`bumper-cars`). Everyone drives a bumper car about a round sheet of ice in open water (Coin Rush's
+  slippery ice: push 380 a second each second, losing 0.9 of the speed a second, so a top speed of about 420) and tries
+  to ram the others off it. Knocks are exaggerated on purpose (`knock`): along the line between two cars they part at
+  1.8 times the speed they met at, and never slower than 360, so even a nudge is a shove; what one gets the other
+  loses, and nothing goes faster than 1200. A car whose middle is past the edge of the ice is in the water and out.
+  The ice is 320 across (radius) for the first 6 s of play, then 7 smaller each second, to 80 (its edge goes from blue
+  to red as it closes in). The last one on the ice wins, the rest by how long they lasted ("Knocked off by Ann after
+  12.3 s" if someone hit them in the 3 s before); alone, you play until you go off, and it ends after 90 s at most.
+  Each car is drawn from above (a black rubber bumper all round, a body in the player's colour, a seat, the driver and
+  the pole with a spark), turned to face the way it is sliding. The page draws each knock big (a burst where they met,
+  "BONK" or "WHAM!" for a hard one, and the page shakes when its own car is in it) and a car that goes off sinks with
+  rings on the water. Netcode as Coin Rush (prediction of the ice, knocks eased in from the snapshots, `InputWatch`
+  for a quiet page). Sounds: `bump`, `splash`, `fall`.
+- **Pack It** (`pack-it`). Everyone gets the same awkward board and pile of pieces of four, five and six blocks (five
+  tetrominoes, the twelve pentominoes and eight hexominoes), one board square a block, dealt from a shuffled bag of all
+  25 shapes so no shape comes twice until every one has come once (a pile is about 20, so nearly always all different),
+  made from a seed (`makePuzzle`): a rectangle 9 to 13 by 7 to 10 with 2 to 4 rectangles cut out of its edges and
+  corners, and half the time a hole inside, and pieces enough to cover it and 3 more. 2 minutes to cover as much as you can:
+  drag pieces from the tray onto the board (it snaps to the squares, and shows green where it fits and red where it does
+  not), turn one with R, the mouse wheel or a right click (the one you hold, or a placed one about its middle if it fits
+  turned, or one in the tray), drag a placed one to move it, or back to the tray to take it off. Pieces may not overlap
+  or hang off the board. The board's odd shape means the pieces never just fill it (a test checks 30 puzzles), so there
+  is no set answer. Each change that lands sends the whole layout; the server checks it (`checkLayout`), keeps the
+  newest allowed one, and tells everyone how much each has covered (shown as a percentage by each name). A player can
+  lock in early (the Lock in button, or Enter): their layout stands (the `done` message carries it), a ✓ shows by their
+  name, and once everyone has locked in the round ends without waiting for the time. At the end the server sends
+  everyone's last allowed layout (`reveal`), and each page shows all the finished boards side by side, most covered first,
+  each with the player's place and name in their colour and "N of M squares · P%" (the page's own framed). Most covered
+  wins; of those level, whoever got to it first. A piece in the hand when the time runs out goes back where it was (it
+  was never taken off on the server).
+- **Two Cars** (`two-cars`). Each player drives two cars at once down a four-lane road, the left car in the left two
+  lanes and the right in the right two: A (or ←) moves the left car to its other lane and D (or →) the right one (or a
+  tap on that half of the road), taking 120 ms to get across. Blocks come down the lanes in each car's colour; touch
+  one with either car and you are out. It never stops speeding up (330 units a second, 8 faster each second), and the
+  blocks on each side come closer together, from about 0.95 s apart to 0.3 s by 90 s in, but never closer than a car
+  can get clear of one and across before the next (`minGap`): a careful bot drives all 150 s of every one of 200 roads
+  tried, so nothing is impossible, just too fast in the end. Furthest wins. It works as Dodge Run does (a seed, the
+  page driving its own cars in 5 ms steps and sending each press with its step, the server driving the same by its own
+  clock less a second, and sooner as far as the page says), so a quiet page crashes where a driver who presses nothing
+  would. The server passes every press on to the others (`moved`), and each page drives everyone else's cars from them
+  too, 150 ms behind its own clock, and draws them faintly in their own colours where they are on the road: a little
+  behind its own while they keep going (as in Dodge Run; the page's own cars sit a third of the way up from the bottom
+  to leave room), and falling back down the road from where they crashed (the road runs on with the clock after the
+  page's own player crashes, so their wreck falls back too), so it can be seen who is keeping up and who has failed
+  (their distances also show by their names). A car that hits a block goes up in a burst where it hit (`drawCrash` in
+  `kit.ts`), the page's own with a shake (`crashShake`); `CarsSim` says which car it was (`crashedCar`).
+- **Dodgeball** (`dodgeball`). For 2 to 8 in two teams (as even as they can be, at random), one each side of a line
+  down the middle that nobody can cross (each side of the court is faintly in its team's colour; the players are discs
+  in their own colours, with no team ring). There is a ball for every player, half on each side to start. Run over a
+  dead ball to pick it up, and press Space (or click) to throw it where the mouse points (a dashed line shows the aim).
+  A thrown ball is live (it has a white edge) until it hits someone, a wall, or slows down; a live ball that touches
+  someone on the other team puts them out at once (there is no catching). The last team with anyone left wins
+  (everyone on it shares the win, out or not); after 120 s the team with more left wins, and level is a draw. Sounds:
+  `grab`, `launch`, `punchHit`/`bump` and `fall`/`otherFall`.
