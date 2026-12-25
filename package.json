@@ -11,11 +11,8 @@
     "dev": "concurrently -n client,server -c cyan,green \"npm:dev:client\" \"npm:dev:server\"",
     "dev:client": "npm run dev --workspace @party/client",
     "dev:server": "npm run dev --workspace @party/server",
-    "start": "npm run build:client && concurrently -n client,server -c cyan,green \"npm:preview\" \"npm:start:server\"",
-    "start:server": "npm run start --workspace @party/server",
-    "build:client": "npm run build --workspace @party/client",
+    "start": "node --import tsx apps/server/src/index.ts",
     "build": "npm run build --workspace @party/client && npm run typecheck --workspace @party/server",
-    "preview": "npm run preview --workspace @party/client",
     "test": "tsx --test \"tests/*.test.ts\""
   },
   "devDependencies": {

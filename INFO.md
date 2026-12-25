@@ -7,15 +7,22 @@ shape as the MOBA in `examples/Game`: an HTTP lobby API that pages poll, and a G
 
 ```sh
 npm install
-npm run dev      # client on http://localhost:5180, lobby API on 9210, Geckos on 9211
+npm run dev      # client on http://localhost:5180, game server on 9210
 npm test         # unit tests (node:test via tsx)
 npm run build    # typecheck both sides and bundle the client
+npm start        # after a build: the whole game, pages included, on http://localhost:9210
 ```
 
-Vite forwards `/api` and `/.wrtc` to the server, so the browser only talks to port 5180 (plus WebRTC's UDP port, 10010
-by default). The ports are not the MOBA's, so both can run at once. They are set with the same environment variables:
-`CLIENT_PORT`, `LOBBY_API_PORT`, `GECKOS_PORT`, `WEBRTC_PORT_MIN`/`WEBRTC_PORT_MAX`, `WEBRTC_ICE_SERVERS`, and
-`LOBBY_MAX_PLAYERS` (1 to 8).
+In development, Vite forwards `/api` and `/.wrtc` to the server, so the browser only talks to port 5180 (plus WebRTC's
+UDP port, 10010 by default). In production there is no Vite: the server serves `apps/client/dist`, the lobby API and
+Geckos signaling on one port. The ports are not the MOBA's, so both can run at once. The environment variables are
+`HOST`, `PORT`, `UDP_PORT`, `CLIENT_PORT` (Vite only), `WEBRTC_ICE_SERVERS`, and `LOBBY_MAX_PLAYERS` (1 to 8).
+
+## Hosting
+
+The game runs on [Host](https://github.com/RyanKerstetter/Host), which sets `HOST`, `PORT` and `UDP_PORT`, runs
+`npm ci`, `npm run build` and the `start` script, and checks `GET /health`. Every push to `main` goes live by itself
+and ends any party under way: lobbies are kept in memory, and nothing is saved to disk.
 
 **Testing alone:** each browser tab is its own player (the session ID is kept in `sessionStorage`), so open the lobby
 link in a second tab to get a second player. Every minigame here also plays with one player. Add `?lag=120&jitter=30&loss=0.05`
@@ -84,6 +91,7 @@ apps/server/src/
   index.ts               HTTP lobby API and Geckos connections
   session.ts             PartySession: a lobby's party, its phases, connections and current run
   jukebox.ts             Jukebox: a lobby's song queue, requests, bans and what is playing (no network in it)
+  static-files.ts        serves the built client, and nothing else, from memory
   youtube.ts             lookupVideo: a video's title and channel from YouTube's oEmbed address
   minigame-run.ts        MinigameRun: one play of a minigame (ready, timers, validation, tick/snapshot loops)
   input-watch.ts         InputWatch: whether a page has gone quiet (a tab in the background), so its input stops counting

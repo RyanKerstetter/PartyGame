@@ -37,7 +37,7 @@ export function connectToParty(options: PartyConnectionOptions): PartyConnection
   // Open the page with ?lag=100&jitter=20&loss=0.05 to try a minigame over a poor connection, or change window.lag
   // in the console while it runs.
   const { channel, config } = withLag(
-    // The dev and preview servers forward Geckos signaling (/.wrtc) from the page's own port.
+    // Geckos signaling (/.wrtc) is on the page's own port: Vite forwards it in development.
     geckos({
       url: `${window.location.protocol}//${window.location.hostname}`,
       port: Number(window.location.port) || (window.location.protocol === 'https:' ? 443 : 80),

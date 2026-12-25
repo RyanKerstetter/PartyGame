@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import geckos from '@geckos.io/server'
 import {
   CHAT_MAX_LENGTH,
@@ -25,14 +26,15 @@ import { Jukebox, type JukeboxUser } from './jukebox.js'
 import { Logger } from './log.js'
 import { serverMinigames } from './minigames/index.js'
 import { PartySession, type SessionConnection } from './session.js'
+import { StaticFiles } from './static-files.js'
 import { lookupVideo } from './youtube.js'
 
-const port = readPort('LOBBY_API_PORT', 9210)
-const gamePort = readPort('GECKOS_PORT', 9211)
-// WebRTC runs over UDP. Geckos puts every connection on one port, so opening WEBRTC_PORT_MIN (or the whole range up to
-// WEBRTC_PORT_MAX) in the firewall is enough.
-const webrtcPortMin = readPort('WEBRTC_PORT_MIN', 10_010)
-const webrtcPortMax = readPort('WEBRTC_PORT_MAX', webrtcPortMin)
+// The game host (github.com/RyanKerstetter/Host) sets HOST, PORT and UDP_PORT. The pages, the lobby API and Geckos
+// signaling all share the one web port.
+const host = process.env.HOST ?? '127.0.0.1'
+const port = readPort('PORT', 9210)
+// WebRTC runs over UDP. Geckos puts every connection on this one port, so it is the only one to open in the firewall.
+const udpPort = readPort('UDP_PORT', 10_010)
 // A STUN server lets the game server learn its public address when it is behind NAT. A comma-separated list, or empty
 // for none.
 const iceServers = (process.env.WEBRTC_ICE_SERVERS ?? 'stun:stun.l.google.com:19302')
@@ -49,7 +51,6 @@ const maxPlayers = Number(process.env.LOBBY_MAX_PLAYERS ?? LOBBY_MAX_PLAYERS)
 if (!Number.isInteger(maxPlayers) || maxPlayers < 1 || maxPlayers > LOBBY_MAX_PLAYERS) {
   throw new Error(`LOBBY_MAX_PLAYERS must be a whole number from 1 to ${LOBBY_MAX_PLAYERS}.`)
 }
-if (webrtcPortMax < webrtcPortMin) throw new Error('WEBRTC_PORT_MAX must not be lower than WEBRTC_PORT_MIN.')
 
 function readPort(name: string, fallback: number): number {
   const value = Number(process.env[name] ?? fallback)
@@ -73,7 +74,8 @@ type Lobby = {
 
 const lobbies = new Map<string, Lobby>()
 const log = new Logger()
-const gameServer = geckos({ portRange: { min: webrtcPortMin, max: webrtcPortMax }, iceServers })
+const gameServer = geckos({ multiplex: true, portRange: { min: udpPort, max: udpPort }, iceServers })
+const clientFiles = new StaticFiles(fileURLToPath(new URL('../../client/dist', import.meta.url)))
 // Anyone can ask to join any lobby, so a kind of refusal is logged once in this long.
 const REFUSAL_LOG_MS = 10_000
 const LOBBY_NOT_FOUND = 'Lobby not found. Check the code and try again.'
@@ -187,6 +189,10 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
   }
 
   const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+  // The game host asks this to see that the server is up.
+  if (request.method === 'GET' && url.pathname === '/health') return sendJson(response, 200, { ok: true })
+  if (clientFiles.serve(request, response, url.pathname)) return
+
   const pathParts = url.pathname.split('/').filter(Boolean)
 
   if (request.method === 'POST' && url.pathname === '/api/lobbies') {
@@ -452,8 +458,6 @@ const cleanupTimer = setInterval(() => {
 }, 15_000)
 cleanupTimer.unref()
 
-server.listen(port, () => log.info('lobby server listening', { port }))
-
 // The game connection: a page opens one when its lobby's party starts, says who it is, and from then on hears where
 // the party is and carries the minigames' messages both ways.
 gameServer.onConnection((channel) => {
@@ -516,6 +520,7 @@ gameServer.onConnection((channel) => {
     if (name) log.info('player disconnected from party', { lobby: joined.lobby.code, name })
   })
 })
-gameServer.listen(gamePort)
-log.info('game server listening', { port: gamePort, webrtcUdp: `${webrtcPortMin}-${webrtcPortMax}` })
+// Geckos answers /.wrtc on the same server, and leaves every other request to the handler above.
+gameServer.addServer(server)
+server.listen(port, host, () => log.info('server listening', { host, port, udpPort, clientFiles: clientFiles.size }))
 log.info('minigames', { ids: [...serverMinigames.keys()].join(',') })
